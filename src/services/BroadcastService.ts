@@ -1,6 +1,8 @@
 import { Telegraf } from "telegraf";
 import { User } from "../models/User";
 import type { ReleaseMessage, ReleaseUser } from "../utils/releaseNotice";
+import { getBalanceReport } from "../utils/usage";
+import { balanceScreen } from "../utils/balanceActions";
 import { Announcement } from "../models/Announcement";
 
 /**
@@ -53,32 +55,28 @@ export async function broadcast(bot: Telegraf, message: string | ((user: Release
     const users = await reachableUsers();
     const result: BroadcastResult = { sent: 0, blocked: 0, failed: 0 };
 
+    // Every Telegram send, including a follow-up card and a retry, shares this pace.
+    const send = async (user: ReleaseUser, delivery: ReleaseMessage) => {
+        const extra = { parse_mode: "HTML" as const, link_preview_options: { is_disabled: true }, reply_markup: delivery.reply_markup };
+        try {
+            try {
+                await bot.telegram.sendMessage(user.telegramId, delivery.text, extra);
+            } catch (error) {
+                const retryAfter = retryAfterSeconds(error);
+                if (retryAfter === null) throw error;
+                await sleep((retryAfter + 1) * 1000);
+                await bot.telegram.sendMessage(user.telegramId, delivery.text, extra);
+            }
+        } finally {
+            await sleep(SEND_GAP_MS);
+        }
+    };
     for (const user of users) {
         const delivery = typeof message === "string" ? { text: message } : message(user);
-        const extra = {
-            parse_mode: "HTML" as const,
-            link_preview_options: { is_disabled: true },
-            reply_markup: delivery.reply_markup,
-        };
         try {
-            await bot.telegram.sendMessage(user.telegramId, delivery.text, extra);
+            await send(user, delivery);
             result.sent += 1;
         } catch (error: any) {
-            const retryAfter = retryAfterSeconds(error);
-
-            if (retryAfter !== null) {
-                // Rate limited: wait out the cooldown and give this user one retry.
-                await sleep((retryAfter + 1) * 1000);
-                try {
-                    await bot.telegram.sendMessage(user.telegramId, delivery.text, extra);
-                    result.sent += 1;
-                    await sleep(SEND_GAP_MS);
-                    continue;
-                } catch (retryError: any) {
-                    error = retryError;
-                }
-            }
-
             if (isPermanentDeliveryFailure(error)) {
                 await User.updateOne({ telegramId: user.telegramId }, { blockedAt: new Date() });
                 result.blocked += 1;
@@ -87,9 +85,18 @@ export async function broadcast(bot: Telegraf, message: string | ((user: Release
                 result.failed += 1;
                 console.error(`Broadcast: failed for ${user.telegramId}:`, error.message);
             }
+            continue;
         }
-
-        await sleep(SEND_GAP_MS);
+        if (delivery.sendBalance) {
+            try {
+                const balance = await getBalanceReport({ accountNo: user.accountNo, meterNo: user.meterNo });
+                if (!balance.success || !balance.report) throw new Error(balance.error || "Incomplete balance data");
+                await send(user, balanceScreen(user, balance.report));
+            } catch (error: any) {
+                // Release delivery never sends a DESCO error or support alert to the audience.
+                console.error(`Broadcast: balance card skipped for ${user.telegramId}:`, error.message);
+            }
+        }
     }
 
     return result;
@@ -138,5 +145,5 @@ export async function reachableUserCount(): Promise<number> {
 /** Complete audience fields are needed for personalized releases and previews. */
 export async function reachableUsers(): Promise<ReleaseUser[]> {
     return await User.find({ blockedAt: { $exists: false } })
-        .select("telegramId accountNo meterNo descoConsentAt dataDeletedAt language");
+        .select("telegramId accountNo meterNo descoConsentAt dataDeletedAt language threshold thresholdDays");
 }

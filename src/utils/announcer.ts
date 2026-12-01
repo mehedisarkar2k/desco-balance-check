@@ -60,6 +60,7 @@ export async function sendAnnouncementPreview(bot: Telegraf, messageId?: number)
             `Ready: EN ${counts.ready.en} · BN ${counts.ready.bn}`,
             "Sample: needs consent · English",
             "Sample buttons: ✅ Continue · 🗑 Delete my data",
+            "Ready: notice with 🏠 Home · 🔋 Balance, followed by a balance card (↻ Check again · 💡 Recharge plan · Details · ‹ Home) when available.",
         ].join("\n");
     } else recipients = await reachableUserCount();
     const sample = personalized ? text : `<blockquote expandable>${text.replace(/<\/?blockquote[^>]*>/g, "")}</blockquote>`;

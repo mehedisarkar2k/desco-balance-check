@@ -196,7 +196,11 @@ test('confirmed deletion clears account data, cached readings, AI history and ti
     assert.ok(regex.test('balance:12345678:000000000001'));
     assert.equal(regex.test('balance:another:meter'), false);
     assert.deepEqual(supportTranscript(id), []); assert.equal(userSessions.get(id), undefined);
-    assert.match(ctx.replies.at(-1).text, /deleted.*\/start/);
+    assert.equal(ctx.replies.at(-1).text, 'Your data has been deleted. Only your Telegram ID and first name remain for service updates.');
+    assert.deepEqual(buttons(ctx.replies.at(-1)), [{ text: '🔄 Set up again', callback_data: 'return_setup' }]);
+    await handleCallbackQuery(context('', 'return_setup'));
+    assert.equal(userSessions.get(id).step, 'setup_welcome');
+    userSessions.clear();
     await handlePrivacyCallback(ctx, 'desco_consent_continue');
     assert.equal(user.descoConsentAt, undefined);
     // /start can set the deleted user up again, including a fresh consent prompt.
@@ -246,4 +250,38 @@ test('a cleanup failure can be retried without losing the saved account identifi
     assert.equal(user.isSubscribed, false); assert.equal(user.hourlyNotificationEnabled, false);
     await handlePrivacyCallback(context(), 'delete_data_confirm');
     assert.equal(attempts, 2); assert.equal(user.accountNo, undefined);
+});
+
+test('both localized deletion results offer working setup buttons, including an unknown user after full deletion', async () => {
+    for (const language of ['en', 'bn']) {
+        for (const everything of [false, true]) {
+            user = { telegramId: id, firstName: 'Test', language, accountNo: '12345678', descoConsentAt: new Date() };
+            let removed = false;
+            mock.method(UserService, 'getUser', async () => removed ? null : user);
+            mock.method(UserService, 'deleteUser', async () => { removed = true; });
+            let created = 0;
+            mock.method(UserService, 'findOrCreate', async target => {
+                assert.equal(target, id); created++; removed = false;
+                user = { telegramId: id, firstName: 'Test' }; return user;
+            });
+            await handleDelete(context());
+            const result = context();
+            await handlePrivacyCallback(result, everything ? 'delete_everything_confirm' : 'delete_data_confirm');
+            const reply = result.replies[0];
+            assert.equal(reply.text, everything
+                ? (language === 'bn' ? 'আপনার সব তথ্য মুছে ফেলা হয়েছে।' : 'All your data has been deleted.')
+                : (language === 'bn' ? 'আপনার তথ্য মুছে ফেলা হয়েছে। সেবার আপডেট জানাতে শুধু Telegram ID ও প্রথম নাম রাখা হয়েছে।' : 'Your data has been deleted. Only your Telegram ID and first name remain for service updates.'));
+            assert.deepEqual(buttons(reply), [{ text: everything
+                ? (language === 'bn' ? '⚙️ আবার শুরু করুন' : '⚙️ Start again')
+                : (language === 'bn' ? '🔄 আবার সেটআপ' : '🔄 Set up again'), callback_data: everything ? 'restart_setup' : 'return_setup' }]);
+            const restart = context('', buttons(reply)[0].callback_data);
+            await handleCallbackQuery(restart);
+            assert.equal(created, everything ? 1 : 0);
+            assert.equal(userSessions.get(id).step, 'setup_welcome');
+            assert.ok(buttons(restart.replies[0]).some(b => b.callback_data === 'setup_begin'));
+            await handleCallbackQuery(context('', 'setup_begin'));
+            assert.equal(userSessions.get(id).step, 'desco_consent');
+            assert.equal(reads, 0);
+        }
+    }
 });

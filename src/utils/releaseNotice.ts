@@ -2,10 +2,11 @@ import type { IUser } from "../models/User";
 import { userLanguage } from "../ai/language";
 import { needsDescoConsent } from "../services/ConsentService";
 
-export type ReleaseUser = Pick<IUser, "telegramId" | "accountNo" | "meterNo" | "descoConsentAt" | "dataDeletedAt" | "language">;
+export type ReleaseUser = Pick<IUser, "telegramId" | "accountNo" | "meterNo" | "descoConsentAt" | "dataDeletedAt" | "language" | "threshold" | "thresholdDays">;
 export type ReleaseUserType = "consent" | "new" | "deleted" | "ready";
 export interface ReleaseMessage {
     text: string;
+    sendBalance?: boolean;
     reply_markup?: { inline_keyboard: { text: string; callback_data: string }[][] };
 }
 
@@ -28,7 +29,7 @@ export function buildV3Notice(user: ReleaseUser): ReleaseMessage {
         consent: bn ? "<b>চালু করতে এক ট্যাপ।</b> বট শুধু ব্যালেন্স পড়ার সময় আপনার অ্যাকাউন্ট যুক্ত করে, আপনার নাম বা ঠিকানা কখনো দেখে না।" : "<b>One tap to turn it back on.</b> The bot links your account only while reading it and never sees your name or address.",
         new: bn ? "<b>এক মিনিটে সেটআপ।</b> শুধু আপনার অ্যাকাউন্ট বা মিটার নম্বর লাগবে।" : "<b>Set up in under a minute.</b> All it needs is your account or meter number.",
         deleted: bn ? "আপনার অনুরোধে তথ্য মুছে ফেলা হয়েছে। <b>যেকোনো সময় ফিরে আসুন</b>, শুধু অ্যাকাউন্ট নম্বর দিয়ে।" : "Your data was deleted as you asked. <b>Come back any time</b> with just your account number.",
-        ready: bn ? "সব প্রস্তুত।" : "Everything is ready.",
+        ready: bn ? "সব প্রস্তুত। আপনার সর্বশেষ ব্যালেন্স নিচে।" : "Everything is ready. Your latest balance is below.",
     };
     const rows = {
         consent: [[button("✅ Continue", "✅ চালিয়ে যান", RELEASE_CONTINUE), button("🗑 Delete my data", "🗑 তথ্য মুছুন", "delete_data")]],
@@ -50,5 +51,6 @@ export function buildV3Notice(user: ReleaseUser): ReleaseMessage {
             `By Thirteen Labs Studio · <a href="https://www.mehedisarkar.com/contact">${bn ? "যোগাযোগ করুন" : "Say hello"}</a>`,
         ].join("\n"),
         reply_markup: { inline_keyboard: rows[type] },
+        sendBalance: type === "ready",
     };
 }

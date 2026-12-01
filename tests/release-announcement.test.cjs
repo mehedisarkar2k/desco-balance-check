@@ -1,5 +1,5 @@
 require('./fixtures.cjs');
-const { test, afterEach, mock } = require('node:test');
+const { test, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { User } = require('../dist/models/User');
 const { Announcement } = require('../dist/models/Announcement');
@@ -11,6 +11,13 @@ const { offerVersionAnnouncement, sendPendingAnnouncement, dismissPendingAnnounc
 const { broadcast } = require('../dist/services/BroadcastService');
 const { handleCallbackQuery } = require('../dist/handlers/callbacks');
 const { userSessions } = require('../dist/handlers/guidedSession');
+function report() {
+    return { success: true, report: {
+        data: { balance: 100, currentMonthTaka: 0, readingTime: '2026-12-01' },
+        usage: null, pending: null, rows: [], recharges: [],
+    } };
+}
+const { balanceAction } = require('../dist/utils/balanceActions');
 const usage = require('../dist/utils/usage');
 const desco = require('../dist/desco');
 
@@ -47,6 +54,7 @@ function ctx(id, data) {
     return { from: { id }, chat: { id, type: 'private' }, callbackQuery: { data },
         answerCbQuery: async () => {}, reply: async (text, extra) => { replies.push({ text, extra }); }, replies };
 }
+beforeEach(() => { mock.method(usage, 'getBalanceReport', async () => ({ success: false, error: 'offline' })); });
 afterEach(() => { mock.restoreAll(); userSessions.clear(); dismissPendingAnnouncement(); });
 
 test('release detects all four audiences, meter-only consent, and admin exemption', () => {
@@ -67,13 +75,13 @@ test('each type has the approved localized copy and button layout; missing langu
             consent: '<b>One tap to turn it back on.</b> The bot links your account only while reading it and never sees your name or address.',
             new: '<b>Set up in under a minute.</b> All it needs is your account or meter number.',
             deleted: 'Your data was deleted as you asked. <b>Come back any time</b> with just your account number.',
-            ready: 'Everything is ready.',
+            ready: 'Everything is ready. Your latest balance is below.',
         },
         bn: {
             consent: '<b>চালু করতে এক ট্যাপ।</b> বট শুধু ব্যালেন্স পড়ার সময় আপনার অ্যাকাউন্ট যুক্ত করে, আপনার নাম বা ঠিকানা কখনো দেখে না।',
             new: '<b>এক মিনিটে সেটআপ।</b> শুধু আপনার অ্যাকাউন্ট বা মিটার নম্বর লাগবে।',
             deleted: 'আপনার অনুরোধে তথ্য মুছে ফেলা হয়েছে। <b>যেকোনো সময় ফিরে আসুন</b>, শুধু অ্যাকাউন্ট নম্বর দিয়ে।',
-            ready: 'সব প্রস্তুত।',
+            ready: 'সব প্রস্তুত। আপনার সর্বশেষ ব্যালেন্স নিচে।',
         },
     };
     for (const language of ['en', 'bn']) {
@@ -129,6 +137,7 @@ test('preview counts type and stored language, and only admin Send broadcasts pe
     assert.match(sent[0].text, /8 recipients/);
     for (const label of ['Needs consent', 'Never set up', 'Deleted data', 'Ready']) assert.ok(sent[0].text.includes(`${label}: EN 1 · BN 1`));
     assert.ok(sent[0].text.includes(buildV3Notice(users.consent).text));
+    assert.match(sent[0].text, /Ready: notice with 🏠 Home · 🔋 Balance, followed by a balance card/);
     assert.deepEqual(sent[0].extra.reply_markup.inline_keyboard.flat().map(b => b.callback_data), ['announce_send', 'announce_dismiss']);
     await handleCallbackQuery(ctx(12345, 'announce_send'));
     assert.equal(sent.length, 1); assert.equal(claims.length, 0);
@@ -158,7 +167,7 @@ test('Dismiss sends no broadcast and already-announced versions have no preview'
     assert.equal(sent.length, 1);
 });
 
-test('notice Continue grants consent and opens Home with no session or earlier prompt', async () => {
+test('notice Continue edits the notice without buttons then sends the Balance card as a new message', async () => {
     const user = { ...users.consent };
     mock.method(UserService, 'getUser', async () => user);
     mock.method(User, 'updateOne', async (filter, update) => {
@@ -166,14 +175,23 @@ test('notice Continue grants consent and opens Home with no session or earlier p
         user.descoConsentAt = update.descoConsentAt;
         return { modifiedCount: 1 };
     });
-    mock.method(usage, 'getSavedBalanceReport', async () => null);
+    mock.method(usage, 'getBalanceReport', async () => { assert.ok(user.descoConsentAt); return report(); });
     mock.method(desco, 'verifyDescoNumber', async () => { throw new Error('No live DESCO calls'); });
     const context = ctx(user.telegramId, 'release_consent_continue');
+    const edits = [];
+    context.editMessageText = async (text, extra) => { edits.push({ text, extra }); };
     assert.equal(userSessions.size, 0);
     await handleCallbackQuery(context);
     assert.ok(user.descoConsentAt instanceof Date);
-    assert.match(context.replies.at(-1).text, /What would you like to do/);
-    assert.ok(context.replies.at(-1).extra.reply_markup.inline_keyboard.flat().some(b => b.callback_data === 'home_balance'));
+    assert.equal(edits.length, 1);
+    assert.equal(edits[0].text, "✅ <b>You're all set.</b> Here is your balance today.");
+    assert.deepEqual(edits[0].extra.reply_markup.inline_keyboard, []);
+    assert.equal(context.replies.length, 1);
+    assert.match(context.replies[0].text, /DESCO balance/);
+    assertBalanceButtons(context.replies[0].extra.reply_markup, user.telegramId);
+    const regular = ctx(user.telegramId, 'home_balance');
+    await handleCallbackQuery(regular);
+    assert.equal(regular.replies[0].text, context.replies[0].text);
 });
 
 test('notice Stop updates removes remaining user without session state and confirms in one line', async () => {
@@ -233,4 +251,97 @@ test('personalized broadcast retries 429 with the same buttons and marks blocked
     assert.deepEqual(attempts[0], attempts[1]);
     assert.deepEqual(marked[0].filter, { telegramId: users.new.telegramId });
     assert.ok(marked[0].update.blockedAt instanceof Date);
+});
+
+function assertBalanceButtons(markup, id) {
+    const actions = markup.inline_keyboard.flat();
+    assert.deepEqual(actions.map(b => b.text), ['↻ Check again', '💡 Recharge plan', 'Details', '‹ Home']);
+    assert.deepEqual(actions.filter(b => !b.callback_data.startsWith('balance_details:')).map(b => b.callback_data), ['home_balance', 'home_plan', 'home']);
+    assert.ok(balanceAction(id, actions[2].callback_data));
+}
+
+test('ready recipients get notice followed immediately by their balance card, with both sends paced', async () => {
+    const gaps = [];
+    mock.method(global, 'setTimeout', (callback, ms) => { gaps.push(ms); queueMicrotask(callback); return { unref() {} }; });
+    const audience = [{ ...users.ready, threshold: 250, thresholdDays: 5 }, users.new];
+    mock.method(User, 'find', () => ({ select: async () => audience }));
+    mock.method(usage, 'getBalanceReport', async params => {
+        assert.deepEqual(params, { accountNo: undefined, meterNo: users.ready.meterNo });
+        return report();
+    });
+    const sent = [];
+    mock.method(bot.telegram, 'sendMessage', async (id, text, extra) => { sent.push({ id, text, extra }); });
+    assert.deepEqual(await broadcast(bot, buildV3Notice), { sent: 2, blocked: 0, failed: 0 });
+    assert.deepEqual(sent.map(m => m.id), [users.ready.telegramId, users.ready.telegramId, users.new.telegramId]);
+    assert.equal(sent[0].text, buildV3Notice(users.ready).text);
+    assertBalanceButtons(sent[1].extra.reply_markup, users.ready.telegramId);
+    assert.deepEqual(gaps, [50, 50, 50]);
+});
+
+test('failed or throwing balance reads during broadcast send only notices and log the skipped cards', async () => {
+    for (const throws of [false, true]) {
+        instantTimers();
+        mock.method(User, 'find', () => ({ select: async () => [users.ready, users.new] }));
+        mock.method(usage, 'getBalanceReport', async () => { if (throws) throw new Error('offline'); return { success: false, error: 'offline' }; });
+        const sent = [], logs = [];
+        mock.method(console, 'error', (...args) => logs.push(args));
+        mock.method(bot.telegram, 'sendMessage', async (id, text) => { sent.push({ id, text }); });
+        assert.deepEqual(await broadcast(bot, buildV3Notice), { sent: 2, blocked: 0, failed: 0 });
+        assert.deepEqual(sent.map(m => m.text), [buildV3Notice(users.ready).text, buildV3Notice(users.new).text]);
+        assert.equal(logs.length, 1);
+    }
+});
+
+test('Continue failure keeps the completed notice and sends the friendly error with Home', async () => {
+    const user = { ...users.consent, language: 'bn' };
+    mock.method(UserService, 'getUser', async () => user);
+    mock.method(UserService, 'acceptDescoConsent', async () => { user.descoConsentAt = new Date(); });
+    mock.method(bot.telegram, 'sendMessage', async () => ({}));
+    const context = ctx(user.telegramId, 'release_consent_continue');
+    const edits = [];
+    context.editMessageText = async (text, extra) => edits.push({ text, extra });
+    await handleCallbackQuery(context);
+    assert.equal(edits[0].text, '✅ <b>সব প্রস্তুত।</b> আজকের ব্যালেন্স নিচে।');
+    assert.deepEqual(edits[0].extra.reply_markup.inline_keyboard, []);
+    assert.equal(context.replies.length, 1);
+    assert.match(context.replies[0].text, /তথ্য আনা যায়নি/);
+    assert.ok(context.replies[0].extra.reply_markup.inline_keyboard.flat().some(b => b.callback_data === 'home'));
+});
+
+test('Cancel from notice or consent deletion returns to the same prompt with Continue and Delete', async () => {
+    for (const language of ['en', 'bn']) {
+        for (const source of ['notice', 'consent']) {
+            const user = { ...users.consent, language };
+            mock.method(UserService, 'getUser', async () => user);
+            const prompt = source === 'notice' ? buildV3Notice(user) : (() => {
+                const p = require('../dist/utils/privacyText').consentMessage(language);
+                return { text: p.text, reply_markup: p.extra.reply_markup };
+            })();
+            const deletion = ctx(user.telegramId, 'delete_data');
+            deletion.callbackQuery.message = prompt;
+            await handleCallbackQuery(deletion);
+            assert.match(deletion.replies[0].text, language === 'bn' ? /মুছবেন/ : /Delete my data/);
+            const cancelled = ctx(user.telegramId, 'cancel');
+            await handleCallbackQuery(cancelled);
+            assert.equal(cancelled.replies[0].text, prompt.text);
+            assert.deepEqual(cancelled.replies[0].extra.reply_markup.inline_keyboard.flat().map(b => b.callback_data), ['release_consent_continue', 'delete_data']);
+            assert.equal(user.descoConsentAt, undefined);
+        }
+    }
+});
+
+test('ready cards still follow a retried notice and card retries preserve the same Details button', async () => {
+    instantTimers();
+    mock.method(User, 'find', () => ({ select: async () => [users.ready] }));
+    mock.method(usage, 'getBalanceReport', async () => report());
+    const attempts = [];
+    mock.method(bot.telegram, 'sendMessage', async (id, text, extra) => {
+        attempts.push({ id, text, extra });
+        if (attempts.length === 1 || attempts.length === 3) throw { response: { error_code: 429, parameters: { retry_after: 0 } } };
+    });
+    assert.deepEqual(await broadcast(bot, buildV3Notice), { sent: 1, blocked: 0, failed: 0 });
+    assert.equal(attempts.length, 4);
+    assert.deepEqual(attempts[0], attempts[1]);
+    assert.deepEqual(attempts[2], attempts[3]);
+    assertBalanceButtons(attempts[3].extra.reply_markup, users.ready.telegramId);
 });

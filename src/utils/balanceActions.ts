@@ -1,4 +1,6 @@
 import { randomBytes } from "crypto";
+import type { IUser } from "../models/User";
+import { userLanguage } from "../ai/language";
 import type { ReplyLanguage } from "../ai/language";
 import type { BalanceReport } from "./usage";
 import { BalanceCardOptions, formatBalanceMessage, formatBalanceDetails } from "./balanceCard";
@@ -36,4 +38,15 @@ export function balanceKeyboardForText(userId: number, text: string) {
         if (card.userId === userId && card.expires >= Date.now() && text.includes(card.card)) return cardKeyboard(key, card.language);
     }
     return undefined;
+}
+
+/** The same card and saved Details action for interactive and release delivery. */
+export function balanceScreen(user: Pick<IUser, "telegramId" | "language" | "threshold" | "thresholdDays">, report: BalanceReport) {
+    const language = userLanguage(user, {});
+    const heading = language === "bn" ? "✅ DESCO ব্যালেন্স" : "✅ DESCO Balance";
+    const options = { language, thresholdTaka: user.threshold ?? 100, thresholdDays: user.thresholdDays ?? 3 };
+    return {
+        text: formatBalanceMessage(report.data, report.usage, options, heading, report.pending, report),
+        reply_markup: balanceActions(user.telegramId, report, options, heading),
+    };
 }

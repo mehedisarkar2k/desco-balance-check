@@ -10,7 +10,7 @@ import { handleAiMessage } from "../ai";
 import { userLanguage } from "../ai/language";
 import { tr } from "../utils/menuText";
 import { takePendingConsent } from "../services/ConsentService";
-import { handlePrivacyCallback } from "./privacy";
+import { handlePrivacyCallback, returnToConsent } from "./privacy";
 import { ensureContextConsent } from "../services/ConsentService";
 import { Context } from "telegraf";
 import { UserService } from "../services/UserService";
@@ -48,6 +48,14 @@ async function dispatchCallback(ctx: Context, answer: boolean) {
     if (await handlePrivacyCallback(ctx, data)) return;
     if (await handleSetupCallback(ctx, data)) return;
     if (await handleSettingsCallback(ctx, data)) return;
+    if (data === "restart_setup") {
+        if (!ctx.from || userId !== ctx.from.id) return;
+        await UserService.findOrCreate(ctx.from.id, { firstName: ctx.from.first_name, lastName: ctx.from.last_name, username: ctx.from.username });
+        userSessions.delete(userId);
+        takePendingConsent(userId);
+        await showWelcome(ctx);
+        return;
+    }
     if (data === "return_setup") { await showWelcome(ctx); return; }
     if (data === "home") { userSessions.delete(userId); takePendingConsent(userId); await showHome(ctx); return; }
     if (data === "home_help") { await handleHelp(ctx); return; }
@@ -131,6 +139,7 @@ async function dispatchCallback(ctx: Context, answer: boolean) {
     }
 
     if (data === "cancel") {
+        if (await returnToConsent(ctx)) return;
         const draft = userSessions.get(userId);
         userSessions.delete(userId);
         if (ctx.from) userSessions.delete(ctx.from.id);

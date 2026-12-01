@@ -15,6 +15,7 @@ export interface GuidedStep {
     language?: ReplyLanguage;
     setup?: boolean;
     consented?: boolean;
+    returnConsent?: "notice" | "consent";
     pendingText?: string;
     pendingCallback?: string;
 }

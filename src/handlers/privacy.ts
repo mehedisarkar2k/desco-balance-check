@@ -5,27 +5,51 @@ import { deleteSnapshotsFor } from "../descoStore";
 import { deleteTicketsFor } from "../services/SupportTicketService";
 import { resetSession } from "../ai/session";
 import { userLanguage } from "../ai/language";
-import { deletionText, privacyLabels } from "../utils/privacyText";
+import { consentMessage, deletionText, privacyLabels } from "../utils/privacyText";
 import { userSessions } from "./guidedSession";
 import { handleNumberStep, isNumberStep, startNumberStep } from "./onboarding";
-import { showScreen, showHome, button } from "./menu";
+import { showScreen, button } from "./menu";
 import { takePendingConsent } from "../services/ConsentService";
-import { RELEASE_CONTINUE, RELEASE_STOP_UPDATES } from "../utils/releaseNotice";
+import { buildV3Notice, RELEASE_CONTINUE, RELEASE_STOP_UPDATES } from "../utils/releaseNotice";
+import { performBalanceCheck } from "../utils/balanceChecker";
 import { refreshSchedules } from "../scheduler";
 
 /** Privacy actions always apply to the sender, including during admin support. */
 export async function handleDelete(ctx: Context): Promise<void> {
     const id = ctx.from?.id;
     if (!id) return;
-    const language = userLanguage(await UserService.getUser(id), ctx);
+    const user = await UserService.getUser(id);
+    const language = userLanguage(user, ctx);
     const labels = privacyLabels(language);
-    userSessions.set(id, { step: "delete_confirm" });
+    const message = ctx.callbackQuery && "message" in ctx.callbackQuery ? ctx.callbackQuery.message : undefined;
+    const callbacks = message && "reply_markup" in message
+        ? message.reply_markup?.inline_keyboard.flat().map(b => "callback_data" in b ? b.callback_data : "") : [];
+    const returnConsent = callbacks?.includes(RELEASE_CONTINUE) ? "notice"
+        : callbacks?.includes("desco_consent_continue") || userSessions.get(id)?.step === "desco_consent" ? "consent"
+        : undefined;
+    userSessions.set(id, { step: "delete_confirm", returnConsent });
     takePendingConsent(id);
     await showScreen(ctx, deletionText(language), [
         [button(labels.keepUpdated, "delete_data_confirm")],
         [button(labels.everything, "delete_everything_confirm")],
         [button(labels.cancel, "cancel")],
     ]);
+}
+
+/** Return from a deletion opened on a consent prompt without granting consent. */
+export async function returnToConsent(ctx: Context): Promise<boolean> {
+    const id = ctx.from?.id;
+    const draft = id ? userSessions.get(id) : undefined;
+    if (!id || draft?.step !== "delete_confirm" || !draft.returnConsent) return false;
+    const user = await UserService.getUser(id);
+    if (!user || user.dataDeletedAt || (!user.accountNo && !user.meterNo)) return false;
+    userSessions.delete(id);
+    const notice = buildV3Notice(user);
+    const text = draft.returnConsent === "notice" ? notice.text : consentMessage(userLanguage(user, ctx)).text;
+    const bn = userLanguage(user, ctx) === "bn";
+    await showScreen(ctx, text, [[button(bn ? "✅ চালিয়ে যান" : "✅ Continue", RELEASE_CONTINUE),
+        button(bn ? "🗑 তথ্য মুছুন" : "🗑 Delete my data", "delete_data")]]);
+    return true;
 }
 
 export async function handlePrivacyCallback(ctx: Context, data: string): Promise<boolean> {
@@ -52,7 +76,10 @@ export async function handlePrivacyCallback(ctx: Context, data: string): Promise
         await UserService.acceptDescoConsent(id);
         userSessions.delete(id);
         takePendingConsent(id);
-        await showHome(ctx);
+        await showScreen(ctx, language === "bn"
+            ? "✅ <b>সব প্রস্তুত।</b> আজকের ব্যালেন্স নিচে।"
+            : "✅ <b>You're all set.</b> Here is your balance today.", []);
+        await performBalanceCheck(ctx, { accountNo: user.accountNo, meterNo: user.meterNo }, true);
         return true;
     }
     if (data === "desco_consent_continue") {
@@ -91,8 +118,10 @@ export async function handlePrivacyCallback(ctx: Context, data: string): Promise
     userSessions.delete(id);
     await refreshSchedules();
     await showScreen(ctx, data === "delete_everything_confirm"
-        ? (language === "bn" ? "আপনার সব তথ্য মুছে ফেলা হয়েছে। আর কোনো বার্তা পাবেন না।" : "All your data has been deleted. You will receive no more messages.")
-        : (language === "bn" ? "আপনার তথ্য মুছে ফেলা হয়েছে। সেবার আপডেট জানাতে শুধু Telegram ID ও প্রথম নাম রাখা হয়েছে। আবার সেটআপ করতে /start পাঠান।" : "Your data has been deleted. Only your Telegram ID and first name remain for service updates. Use /start to set up again."),
-        [[button(language === "bn" ? "আবার সেট আপ করুন" : "Set up again", "return_setup")]]);
+        ? (language === "bn" ? "আপনার সব তথ্য মুছে ফেলা হয়েছে।" : "All your data has been deleted.")
+        : (language === "bn" ? "আপনার তথ্য মুছে ফেলা হয়েছে। সেবার আপডেট জানাতে শুধু Telegram ID ও প্রথম নাম রাখা হয়েছে।" : "Your data has been deleted. Only your Telegram ID and first name remain for service updates."),
+        [[data === "delete_everything_confirm"
+            ? button(language === "bn" ? "⚙️ আবার শুরু করুন" : "⚙️ Start again", "restart_setup")
+            : button(language === "bn" ? "🔄 আবার সেটআপ" : "🔄 Set up again", "return_setup")]]);
     return true;
 }
