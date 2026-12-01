@@ -131,7 +131,7 @@ async function authenticateWithRetry(attempts = 5) {
             console.error("⚠️ Failed to register command menu:", cmdError.message);
         }
 
-        await sendMessage("<i>Bot started successfully in " + environment + " mode.</i>");
+        await sendMessage(`<b>✅ Bot started</b>\n<b>${escapeHtml(environment)}</b>\n${new Date().toLocaleString("en-GB", { timeZone: "Asia/Dhaka" })} Dhaka`);
 
         // A restart can leave accounts linked to the bot's portal profile.
         sweepLinkedAccounts()
@@ -153,14 +153,14 @@ async function authenticateWithRetry(attempts = 5) {
         process.once("SIGINT", async () => {
             console.log("🛑 Shutting down gracefully...");
             markShuttingDown();
-            await sendMessage("⏸️ <i>Bot shutting down...</i>", 932626321);
+            await sendMessage("<b>⏸️ Bot stopping</b>\nShutdown in progress · Admin status", 932626321);
             bot.stop("SIGINT");
             process.exit(0);
         });
         process.once("SIGTERM", async () => {
             console.log("🛑 Shutting down gracefully...");
             markShuttingDown();
-            await sendMessage("⏸️ <i>Bot shutting down...</i>", 932626321);
+            await sendMessage("<b>⏸️ Bot stopping</b>\nShutdown in progress · Admin status", 932626321);
             bot.stop("SIGTERM");
             process.exit(0);
         });
@@ -177,7 +177,7 @@ async function authenticateWithRetry(attempts = 5) {
                 932626321,
                 `🚨 <b>Bot Startup Failed</b>\n\n` +
                 `<b>Error:</b> ${escapeHtml(error.message)}\n` +
-                `<b>Stack:</b> <code>${escapeHtml(error.stack?.substring(0, 500))}</code>\n` +
+                `<blockquote expandable>${escapeHtml(error.stack?.substring(0, 500))}</blockquote>\n` +
                 `<b>Time:</b> ${new Date().toISOString()}`,
                 { parse_mode: "HTML" }
             );
@@ -197,7 +197,7 @@ process.on('uncaughtException', async (error) => {
         await sendMessage(
             `🚨 <b>Uncaught Exception</b>\n\n` +
             `<b>Error:</b> ${escapeHtml(error.message)}\n` +
-            `<b>Stack:</b> <code>${escapeHtml(error.stack?.substring(0, 500))}</code>`,
+            `<blockquote expandable>${escapeHtml(error.stack?.substring(0, 500))}</blockquote>`,
             932626321
         );
     } catch (err) {
@@ -215,7 +215,7 @@ process.on('unhandledRejection', async (reason: any) => {
         await sendMessage(
             `🚨 <b>Unhandled Promise Rejection</b>\n\n` +
             `<b>Reason:</b> ${escapeHtml(reason?.message || reason)}\n` +
-            `<b>Stack:</b> <code>${escapeHtml(reason?.stack?.substring(0, 500) || 'No stack trace')}</code>`,
+            `<blockquote expandable>${escapeHtml(reason?.stack?.substring(0, 500) || 'No stack trace')}</blockquote>`,
             932626321
         );
     } catch (err) {

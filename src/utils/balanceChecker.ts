@@ -1,3 +1,5 @@
+import { showStatus } from "./statusCard";
+import { overviewScreen, rechargeScreen } from "./reportActions";
 import { ensureContextConsent } from "../services/ConsentService";
 import { Context } from "telegraf";
 import { sendMessage, ADMIN_CHAT_ID } from "../bot";
@@ -11,9 +13,7 @@ import { userIdOf } from "../services/SupportService";
 import { userLanguage } from "../ai/language";
 import {
     getOverview,
-    formatOverviewMessage,
     getRecharges,
-    formatRechargeHistoryMessage,
 } from "./overview";
 
 export async function performBalanceCheck(
@@ -22,7 +22,7 @@ export async function performBalanceCheck(
 ) {
     if (!(await ensureContextConsent(ctx))) return;
     if (!params.accountNo && !params.meterNo) {
-        await ctx.reply("❌ Please provide either Account Number or Meter Number.");
+        await showStatus(ctx, "missing");
         return;
     }
 
@@ -57,7 +57,7 @@ export async function performOverview(
 ) {
     if (!(await ensureContextConsent(ctx))) return;
     if (!params.accountNo && !params.meterNo) {
-        await ctx.reply("❌ Please provide either Account Number or Meter Number.");
+        await showStatus(ctx, "missing");
         return;
     }
 
@@ -67,7 +67,10 @@ export async function performOverview(
     );
 
     if (result.success && result.overview) {
-        await ctx.reply(formatOverviewMessage(result.overview), { parse_mode: "HTML" });
+        const id = userIdOf(ctx)!;
+        const language = userLanguage(await UserService.getUser(id), ctx);
+        const screen = overviewScreen(id, result.overview, language);
+        await showScreen(ctx, screen.text, screen.rows);
         return;
     }
 
@@ -81,14 +84,17 @@ export async function performRechargeHistory(
 ) {
     if (!(await ensureContextConsent(ctx))) return;
     if (!params.accountNo && !params.meterNo) {
-        await ctx.reply("❌ Please provide either Account Number or Meter Number.");
+        await showStatus(ctx, "missing");
         return;
     }
 
     const result = await getRecharges(params, days);
 
     if (result.success && result.recharges) {
-        await ctx.reply(formatRechargeHistoryMessage(result.recharges, days), { parse_mode: "HTML" });
+        const id = userIdOf(ctx)!;
+        const language = userLanguage(await UserService.getUser(id), ctx);
+        const screen = rechargeScreen(id, result.recharges, days, language);
+        await showScreen(ctx, screen.text, screen.rows);
         return;
     }
 
@@ -105,10 +111,12 @@ async function reportFailure(
     const errorMsg = error || "Incomplete data received from API";
     console.error(`${title} for user ${ctx.from?.id}:`, errorMsg);
 
-    await ctx.reply(
-        "❌ Something went wrong while fetching your data.\n\n" +
-        "This issue has been reported to support. Please wait while we investigate."
-    );
+    const language = userLanguage(await UserService.getUser(userIdOf(ctx)!), ctx);
+    const retry = title.startsWith("Overview") ? "home_usage" : title.startsWith("Recharge") ? "home_recharges" : "home_balance";
+    await showScreen(ctx, language === "bn"
+        ? "<b>⚠️ তথ্য আনা যায়নি</b>\nDESCO অনুরোধ ব্যর্থ হয়েছে।\nসাপোর্টকে জানানো হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।"
+        : "<b>⚠️ Couldn’t load your data</b>\nDESCO request failed.\nSupport has been notified. Try again in a few minutes.",
+        [[{ text: language === "bn" ? "আবার চেষ্টা" : "Try again", callback_data: retry }, { text: language === "bn" ? "‹ হোম" : "‹ Home", callback_data: "home" }]]);
 
     // Only shown when there is something to show. A bare "No URLs attempted"
     // reads like the bot never tried, when the caller simply does not collect

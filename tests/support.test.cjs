@@ -83,7 +83,14 @@ test('ticket snapshots retain readable chat after the AI session is reset, witho
     resetSession(customerId);
     const ctx = context();
     await handleTicket(ctx, String(customerId));
-    const shown = ctx.replies.map((r) => r.text).join('\n');
+    const { cardPage } = require('../dist/utils/cardPages');
+    const texts = ctx.replies.map(r => r.text);
+    let screen = { rows: ctx.replies[0].extra.reply_markup.inline_keyboard };
+    while (screen.rows.flat().some(b => b.text === 'Next ›')) {
+        screen = cardPage(ADMIN_CHAT_ID, screen.rows.flat().find(b => b.text === 'Next ›').callback_data);
+        texts.push(screen.text);
+    }
+    const shown = texts.join('\n');
     assert.match(shown, /Use 7 kWh instead/);
     assert.match(shown, /Taqi &lt;script&gt;/);
     assert.doesNotMatch(shown, /tool-only-data|internal directive|\[\[BLOCK/);
@@ -108,7 +115,7 @@ test('/support persists the issue and sends a reply button without disclosing th
     await handleSupport(ctx);
     assert.equal(tickets.get(customerId).issue, '<urgent> please help');
     const alert = sent.find(([id]) => id === ADMIN_CHAT_ID);
-    assert.match(alert[1], /<urgent>/);
+    assert.match(alert[1], /&lt;urgent&gt;/);
     assert.match(alert[1], /Reply to this message/);
     assert.doesNotMatch(alert[1], new RegExp(customer.supportCode));
     assert.match(alert[2].reply_markup.inline_keyboard[0][0].callback_data, new RegExp(`^support_reply:${customerId}:`));

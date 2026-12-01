@@ -1,3 +1,5 @@
+import { showScreen } from "./menu";
+import { saveCardPages } from "../utils/cardPages";
 import { needsDescoConsent } from "../services/ConsentService";
 import { Context, Markup } from "telegraf";
 import { ADMIN_CHAT_ID } from "../bot";
@@ -28,19 +30,21 @@ function userId(value: string): number | null {
     return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-export async function handleTickets(ctx: Context) {
+export async function handleTickets(ctx: Context) { return showTickets(ctx); }
+
+export async function showTickets(ctx: Context, requestedPage?: string) {
     if (!isAdminChat(ctx)) return;
-    const rawPage = argument(ctx);
+    const rawPage = requestedPage ?? argument(ctx);
     const page = rawPage ? userId(rawPage) : 1;
     if (!page || page > 10000) {
-        await ctx.reply("Use /tickets or /tickets 2 for the next page.");
+        await showScreen(ctx, "<b>🆘 Choose a ticket</b>\nUse /tickets or /tickets 2 for the next page.", []);
         return;
     }
     await recoverLegacyTickets();
     const tickets = await SupportTicket.find({ status: "open", telegramId: { $ne: ADMIN_CHAT_ID } })
         .sort({ raisedAt: -1 }).skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE + 1).lean();
     if (!tickets.length) {
-        await ctx.reply(page === 1 ? "No open support tickets." : "No tickets on this page. /tickets for the first page.");
+        await showScreen(ctx, page === 1 ? "<b>✅ Support queue clear</b>\nNo open support tickets." : "<b>🆘 Empty page</b>\nNo tickets on this page.", [[{ text: "First page", callback_data: "tickets_page:1" }]]);
         return;
     }
     const lines = [`🆘 <b>Open support tickets — page ${page}</b>`];
@@ -51,19 +55,24 @@ export async function handleTickets(ctx: Context) {
             `<code>/ticket ${ticket.telegramId}</code>`);
     }
     if (tickets.length > PAGE_SIZE) lines.push(`\nNext: /tickets ${page + 1}`);
-    await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
+    const rows = tickets.slice(0, PAGE_SIZE).map(ticket => [{ text: `Open ${ticket.telegramId}`, callback_data: `${TICKET_VIEW_PREFIX}${ticket.telegramId}` }]);
+    const nav = [];
+    if (page > 1) nav.push({ text: "‹ Previous", callback_data: `tickets_page:${page - 1}` });
+    if (tickets.length > PAGE_SIZE) nav.push({ text: "Next ›", callback_data: `tickets_page:${page + 1}` });
+    if (nav.length) rows.push(nav);
+    await showScreen(ctx, lines.join("\n"), rows);
 }
 
 export async function handleTicket(ctx: Context, value = argument(ctx)) {
     if (!isAdminChat(ctx)) return;
     const id = userId(value);
-    if (!id) { await ctx.reply("Use /ticket followed by the user's Telegram ID from /tickets."); return; }
+    if (!id) { await showScreen(ctx, "<b>🆘 Choose a ticket</b>\nUse /ticket followed by the user's Telegram ID from /tickets.", []); return; }
     await recoverLegacyTickets();
     const ticket = await SupportTicket.findOne({ telegramId: id }).lean();
     const user = ticket ? await UserService.getUser(id) : null;
-    if (!ticket || !user) { await ctx.reply("No support ticket found for that user."); return; }
+    if (!ticket || !user) { await showScreen(ctx, "<b>🆘 Ticket not found</b>\nNo support ticket found for that user.", []); return; }
     const raised = ticket.raisedAt.toLocaleString("en-GB", { timeZone: "Asia/Dhaka" });
-    await ctx.reply(
+    const summary =
         `🆘 <b>Support ticket — ${ticket.status}</b>\n${describeUser(user)}\nRaised: ${raised} (Dhaka)\n\n` +
         `Issue: ${escapeHtml(ticket.issue || "No description provided; see recent conversation below.")}\n\n` +
         `Support: ${ticket.stage ?? "legacy"}; AI attempts: ${ticket.aiAttempts ?? 0}\n` +
@@ -72,23 +81,22 @@ export async function handleTicket(ctx: Context, value = argument(ctx)) {
         `Account: ${escapeHtml(maskNumber(user.accountNo))}; meter: ${escapeHtml(maskNumber(user.meterNo))}\n` +
         `Reminders: ${user.isSubscribed ? "on" : "off"}; ${escapeHtml(user.notificationTimes.join(", "))}\n` +
         `Low balance: ${user.threshold ?? 100} BDT / ${user.thresholdDays ?? 3} days\n\n` +
-        "Review is read-only. Account changes still require /actas with the user's support code; /done ends that session.",
-        { parse_mode: "HTML" }
-    );
-    if (!ticket.messages.length) {
-        await ctx.reply("No recent conversation was available when this ticket was raised. Earlier alerts did not store conversations.");
-    } else {
-        // Each transcript message stays below Telegram's length limit.
-        for (const message of ticket.messages) {
-            await ctx.reply(`<b>${message.role === "user" ? "User" : message.role === "admin" ? "Support team" : "Bot"}:</b>\n${escapeHtml(message.text)}`, { parse_mode: "HTML" });
-        }
+        "<blockquote expandable>Review is read-only. Account changes still require /actas with the user's support code; /done ends that session.</blockquote>";
+    const pages = [summary];
+    if (!ticket.messages.length) pages.push("<b>💬 No saved transcript</b>\nEarlier alerts did not store conversations.");
+    for (const message of ticket.messages) {
+        // Split plain text before escaping so neither entities nor tags are cut.
+        for (let offset = 0; offset < message.text.length; offset += 600) pages.push(
+            `<b>💬 ${message.role === "user" ? "User" : message.role === "admin" ? "Support team" : "Bot"}</b>\n<blockquote expandable>${escapeHtml(message.text.slice(offset, offset + 600))}</blockquote>`);
     }
     const buttons = [[Markup.button.callback("🔋 Inspect balance", `${TICKET_BALANCE_PREFIX}${id}`)]];
     if (ticket.status === "open") {
         buttons.push([Markup.button.callback("💬 Reply through bot", `${SUPPORT_REPLY_PREFIX}${id}:${ticket.raisedAt.getTime()}`)]);
         buttons.push([Markup.button.callback("✅ Mark resolved", `${TICKET_RESOLVE_PREFIX}${id}:${ticket.raisedAt.getTime()}`)]);
     }
-    await ctx.reply("Ticket actions (your active account is unchanged):", { ...Markup.inlineKeyboard(buttons) });
+    buttons.push([Markup.button.callback("‹ Tickets", "tickets_page:1")]);
+    const screen = saveCardPages(ADMIN_CHAT_ID, pages, buttons);
+    await showScreen(ctx, screen.text, screen.rows);
 }
 
 export async function handleTicketCallback(ctx: Context, data: string) {
@@ -109,18 +117,17 @@ export async function handleTicketCallback(ctx: Context, data: string) {
             { telegramId: id, status: "open", raisedAt: new Date(Number(version)) },
             { $set: { status: "resolved", resolvedAt: new Date() } }
         );
-        await ctx.reply(result.modifiedCount ? `✅ Ticket for ID ${id} marked resolved.` : "That ticket was already resolved or updated. Open it again with /ticket.");
+        await showScreen(ctx, result.modifiedCount ? `<b>✅ Ticket resolved</b>\nUser ${id} · support ticket closed.` : "<b>↻ Ticket changed</b>\nThat ticket was already resolved or updated. Open it again with /ticket.", [[{ text: "‹ Tickets", callback_data: "tickets_page:1" }]]);
         return;
     }
     const ticket = await SupportTicket.exists({ telegramId: id });
     const user = ticket ? await UserService.getUser(id) : null;
-    if (!user || (!user.accountNo && !user.meterNo)) { await ctx.reply("No saved DESCO account for this ticket."); return; }
-    if (needsDescoConsent(user)) { await ctx.reply("This user must consent before their DESCO account can be read."); return; }
+    if (!user || (!user.accountNo && !user.meterNo)) { await showScreen(ctx, "<b>🔎 No account on this ticket</b>\nNo saved DESCO account for this ticket. Ask the user to complete setup.", []); return; }
+    if (needsDescoConsent(user)) { await showScreen(ctx, "<b>🔒 Consent needed</b>\nThis user must consent before their DESCO account can be read.", []); return; }
     const result = await getBalanceReport({ accountNo: user.accountNo, meterNo: user.meterNo });
-    if (!result.success || !result.report) { await ctx.reply("Could not load this ticket's balance. Try again shortly."); return; }
+    if (!result.success || !result.report) { await showScreen(ctx, "<b>⚠️ Balance unavailable</b>\nCould not load this ticket's balance. Try again shortly.", []); return; }
     const { data: balance, usage, pending } = result.report;
-    await ctx.reply(`Read-only balance for ID ${id}:`);
-    await ctx.reply(formatBalanceMessage(balance, usage, {
+    await showScreen(ctx, formatBalanceMessage(balance, usage, {
         language: "en", thresholdTaka: user.threshold ?? 100, thresholdDays: user.thresholdDays ?? 3,
-    }, undefined, pending, result.report), { parse_mode: "HTML" });
+    }, undefined, pending, result.report) + `\n<i>Read-only · ID ${id} · active account unchanged.</i>`, [[{ text: "‹ Ticket", callback_data: `${TICKET_VIEW_PREFIX}${id}` }]]);
 }

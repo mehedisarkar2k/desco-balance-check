@@ -97,9 +97,9 @@ export async function startActing(code: string): Promise<IUser | null> {
     console.log(`Admin started acting for ${user.telegramId}`);
 
     await sendMessage(
-        "🛠 <b>The admin is now helping with your account</b>, using the support code you shared.\n\n" +
-        "They can see and change your bot settings until they finish, for at most 1 hour. " +
-        "You'll get a message when they are done.",
+        user.language === "bn"
+            ? "<b>🛠 অ্যাকাউন্টে সাহায্য শুরু হয়েছে</b>\nআপনার দেওয়া সাপোর্ট কোড ব্যবহার করে অ্যাডমিন বটের সেটিংস দেখতে ও বদলাতে পারবেন। শেষ করলে বা সর্বোচ্চ ১ ঘণ্টা পরে অনুমতি বন্ধ হবে। শেষ হলে আপনাকে জানানো হবে।"
+            : "<b>🛠 Account help started</b>\nUsing the support code you shared. The admin can view and change your bot settings.\nEnds when finished or after 1 hour. You will be told when access ends.",
         user.telegramId
     );
     return user;
@@ -119,7 +119,7 @@ export async function stopActing(reason: StopReason): Promise<void> {
 
     const userMessage = reason === "removed"
         ? REMOVED_MESSAGE
-        : "✅ The admin has finished helping with your account and can no longer access it.";
+        : "<b>✅ Account help ended</b>\nThe admin has finished helping with your account and can no longer access it.";
     await sendMessage(userMessage, userId);
 
     if (reason === "expired") {

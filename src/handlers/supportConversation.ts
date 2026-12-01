@@ -1,3 +1,7 @@
+import { showScreen } from "./menu";
+import { showStatus } from "../utils/statusCard";
+import { notifySupportAdmin, registerAdminMessage } from "../utils/supportAdmin";
+import { escapeHtml } from "../utils/html";
 import { Context, Markup } from "telegraf";
 import { ADMIN_CHAT_ID, bot } from "../bot";
 import { ISupportTicket, SupportTicket, TicketMessage } from "../models/SupportTicket";
@@ -35,40 +39,13 @@ async function append(ticket: ISupportTicket, role: TicketMessage["role"], text:
 export function supportFeedbackButtons(ticket: ISupportTicket, language: ReplyLanguage, answered = false) {
     const key = `${ticket.telegramId}:${ticket.raisedAt.getTime()}`;
     return Markup.inlineKeyboard([
-        ...(answered ? [[Markup.button.callback(language === "bn" ? "✅ সমাধান হয়েছে" : "✅ Solved", `${SUPPORT_FEEDBACK_PREFIX}${key}:resolved`)]] : []),
-        [Markup.button.callback(language === "bn" ? "🙋 অ্যাডমিনের সাহায্য চাই" : "🙋 Ask the admin", `${SUPPORT_FEEDBACK_PREFIX}${key}:admin`)],
+        [...(answered ? [Markup.button.callback(language === "bn" ? "✅ সমাধান হয়েছে" : "✅ Solved", `${SUPPORT_FEEDBACK_PREFIX}${key}:resolved`)] : []),
+        Markup.button.callback(language === "bn" ? "অ্যাডমিনের সাহায্য" : "Ask the admin", `${SUPPORT_FEEDBACK_PREFIX}${key}:admin`)],
+        [Markup.button.callback(language === "bn" ? "‹ হোম" : "‹ Home", "home")],
     ]);
 }
 
-export async function registerAdminMessage(ticket: ISupportTicket, messageId: number) {
-    await SupportTicket.updateOne(filter(ticket), {
-        $push: { adminMessageIds: { $each: [messageId], $slice: -40 } },
-    });
-}
-
-/** Delivery goes to the admin's private chat; replies are matched using stored Telegram message IDs. */
-export async function notifySupportAdmin(ticket: ISupportTicket, heading: string, sharedCode?: string): Promise<boolean> {
-    const user = await UserService.getUser(ticket.telegramId);
-    const name = [user?.firstName, user?.lastName].filter(Boolean).join(" ") || "User";
-    const conversation = ticket.messages.slice(-4).map((m) => `${m.role}: ${m.text.slice(0, 550)}`).join("\n\n");
-    const text = `${heading}\n${name} — ID ${ticket.telegramId}\n\n` +
-        `Issue: ${(ticket.summary || ticket.issue || "Details requested").slice(0, 700)}\n` +
-        (ticket.escalationReason ? `Why you are needed: ${ticket.escalationReason.slice(0, 500)}\n` : "") +
-        `AI attempts: ${ticket.aiAttempts ?? 0}\n\n${conversation}\n\n` +
-        (sharedCode ? `The user explicitly shared their support code: /actas ${sharedCode}\n\n` : "") +
-        `Reply to this message to answer through the bot, or use /reply ${ticket.telegramId} your message.\n/ticket ${ticket.telegramId}`;
-    try {
-        const message = await bot.telegram.sendMessage(ADMIN_CHAT_ID, text, Markup.inlineKeyboard([
-            [Markup.button.callback("💬 Reply through bot", `${SUPPORT_REPLY_PREFIX}${ticket.telegramId}:${ticket.raisedAt.getTime()}`)],
-        ]));
-        try { await registerAdminMessage(ticket, message.message_id); }
-        catch { console.error("Could not save the support reply mapping; /reply is still available."); }
-        return true;
-    } catch {
-        console.error(`Support notification failed for ticket ${ticket.telegramId}`);
-        return false;
-    }
-}
+export { notifySupportAdmin } from "../utils/supportAdmin";
 
 export async function escalateSupport(ctx: Context, ticket: ISupportTicket, language: ReplyLanguage, summary: string, reason: string, sharedCode?: string) {
     const updated = await SupportTicket.findOneAndUpdate({ ...filter(ticket), ...(ticket.stage ? { stage: ticket.stage } : {}) }, {
@@ -78,7 +55,7 @@ export async function escalateSupport(ctx: Context, ticket: ISupportTicket, lang
     const delivered = await notifySupportAdmin(updated, "🆘 Support needs your help", sharedCode);
     if (delivered) await SupportTicket.updateOne(filter(updated), { $set: { adminNotifiedAt: new Date() } });
     const notice = escalationNotice(language, delivered);
-    await ctx.reply(notice);
+    await ctx.reply(notice, { parse_mode: "HTML" });
     await append(updated, "bot", notice);
 }
 
@@ -88,7 +65,7 @@ async function processSupportMessage(ctx: Context, text: string): Promise<boolea
     const ticket = await SupportTicket.findOne({ telegramId: id, status: "open", activeUntil: { $gt: new Date() } }).lean();
     if (!ticket) return false;
     if (text.length > 3500) {
-        await ctx.reply("Please send the details in shorter messages (up to 3500 characters each).");
+        await showStatus(ctx, "long");
         return true;
     }
     const messageId = ctx.message?.message_id;
@@ -105,7 +82,7 @@ async function processSupportMessage(ctx: Context, text: string): Promise<boolea
     const language = detectReplyLanguage(text) ?? user?.language ?? "en";
     if (/^\d{6}$/.test(text.trim()) && text.trim() === user?.supportCode) {
         if (!user.supportCodeExpiresAt || user.supportCodeExpiresAt <= new Date()) {
-            await ctx.reply(language === "bn" ? "কোডটির মেয়াদ শেষ হয়েছে। নতুন কোডের জন্য /support দিন।" : "That support code expired. Send /support for a new one.");
+            await showStatus(ctx, "codeExpired");
             return true;
         }
         await escalateSupport(ctx, updated, language, updated.summary || updated.issue,
@@ -115,8 +92,8 @@ async function processSupportMessage(ctx: Context, text: string): Promise<boolea
     if (updated.stage === "admin") {
         const delivered = await notifySupportAdmin(updated, "💬 New reply on a support ticket");
         await ctx.reply(delivered
-            ? (language === "bn" ? "আপনার মেসেজ অ্যাডমিনকে পাঠিয়েছি। তিনি এখানেই উত্তর দেবেন।" : "Your message has been sent to the admin. They will reply here.")
-            : escalationNotice(language, false));
+            ? (language === "bn" ? "<b>✅ মেসেজ পাঠানো হয়েছে</b>\nআপনার মেসেজ অ্যাডমিনকে পাঠিয়েছি। তিনি এখানেই উত্তর দেবেন।" : "<b>✅ Message sent</b>\nYour message has been sent to the admin. They will reply here.")
+            : escalationNotice(language, false), { parse_mode: "HTML" });
         return true;
     }
     if ((updated.aiAttempts ?? 0) >= MAX_AI_ATTEMPTS) {
@@ -132,8 +109,8 @@ async function processSupportMessage(ctx: Context, text: string): Promise<boolea
         if (current?.stage === "admin") {
             const delivered = await notifySupportAdmin(current, "💬 New reply on a support ticket");
             await ctx.reply(delivered
-                ? (language === "bn" ? "আপনার মেসেজ অ্যাডমিনকে পাঠিয়েছি।" : "Your message has been sent to the admin.")
-                : escalationNotice(language, false));
+                ? (language === "bn" ? "<b>✅ মেসেজ পাঠানো হয়েছে</b>\nআপনার মেসেজ অ্যাডমিনকে পাঠিয়েছি।" : "<b>✅ Message sent</b>\nYour message has been sent to the admin.")
+                : escalationNotice(language, false), { parse_mode: "HTML" });
         }
         return true;
     }
@@ -152,10 +129,10 @@ async function processSupportMessage(ctx: Context, text: string): Promise<boolea
         $push: { messages: { $each: [storedMessage("bot", decision.reply)], $slice: -24 } },
     });
     if (!saved.modifiedCount) return true; // An admin took over or the ticket closed during diagnosis.
-    await ctx.reply(decision.reply, supportFeedbackButtons(updated, language, decision.action === "answer"));
-    if (decision.action === "answer") await ctx.reply(language === "bn"
-        ? "এতে সমস্যার সমাধান হয়েছে? না হলে বিস্তারিত লিখুন বা অ্যাডমিনের সাহায্য চান।"
-        : "Did this solve it? If not, add details here or ask the admin.");
+    const answered = decision.action === "answer";
+    const heading = language === "bn" ? answered ? "💬 সাপোর্টের উত্তর" : "💬 আরেকটু বিস্তারিত" : answered ? "💬 Support answer" : "💬 A little more detail";
+    const feedback = answered ? language === "bn" ? "\n\nএতে সমস্যার সমাধান হয়েছে? না হলে বিস্তারিত লিখুন বা অ্যাডমিনের সাহায্য চান।" : "\n\nDid this solve it? If not, add details here or ask the admin." : "";
+    await ctx.reply(`<b>${heading}</b>\n${escapeHtml(decision.reply)}${feedback}`, { parse_mode: "HTML", ...supportFeedbackButtons(updated, language, answered) });
     return true;
 }
 
@@ -174,15 +151,15 @@ export async function handleSupportFeedback(ctx: Context, data: string) {
     const [id, version, action] = data.slice(SUPPORT_FEEDBACK_PREFIX.length).split(":");
     if (!/^\d+$/.test(id) || !/^\d+$/.test(version) || Number(id) !== ctx.from.id) return;
     const ticket = await SupportTicket.findOne({ telegramId: Number(id), status: "open", raisedAt: new Date(Number(version)) }).lean();
-    if (!ticket) { await ctx.reply("This support request has closed or changed. Send /support to open it again."); return; }
+    if (!ticket) { await showStatus(ctx, "expired"); return; }
     const user = await UserService.getUser(ticket.telegramId);
     const language = user?.language ?? "en";
     if (action === "resolved") {
         await SupportTicket.updateOne(filter(ticket), { $set: { status: "resolved", resolvedAt: new Date() }, $unset: { activeUntil: 1 } });
-        await ctx.reply(language === "bn" ? "✅ টিকিট বন্ধ করেছি। আবার সাহায্য লাগলে /support দিন।" : "✅ Ticket closed. Send /support whenever you need help again.");
+        await showScreen(ctx, language === "bn" ? "<b>✅ টিকিট বন্ধ হয়েছে</b>\nআবার সাহায্য লাগলে /support দিন।" : "<b>✅ Ticket closed</b>\nSend /support whenever you need help again.", [[{ text: language === "bn" ? "‹ হোম" : "‹ Home", callback_data: "home" }]]);
     } else if (action === "admin") {
         if (ticket.stage === "admin" && ticket.adminNotifiedAt) {
-            await ctx.reply(escalationNotice(language, true));
+            await ctx.reply(escalationNotice(language, true), { parse_mode: "HTML" });
             return;
         }
         await escalateSupport(ctx, ticket, language, ticket.summary || ticket.issue, "The customer asked for human help.");
@@ -196,32 +173,32 @@ export async function pauseSupportConversation(ctx: Context) {
 
 async function sendAdminReply(ctx: Context, ticket: ISupportTicket, text: string) {
     const body = text.trim();
-    if (!body || body.length > 3000) { await ctx.reply("Write a reply between 1 and 3000 characters."); return; }
+    if (!body || body.length > 3000) { await showScreen(ctx, "<b>⚠️ Check the reply</b>\nWrite a reply between 1 and 3000 characters. Split longer replies into separate messages.", []); return; }
     const messageId = ctx.message?.message_id;
     if (!messageId) return;
     const claimed = await SupportTicket.updateOne({
         ...filter(ticket), $or: [{ lastAdminMessageId: { $lt: messageId } }, { lastAdminMessageId: { $exists: false } }],
     }, { $set: { stage: "admin", activeUntil: activeUntil(), lastAdminMessageId: messageId } });
-    if (!claimed.matchedCount) { await ctx.reply("This ticket has closed or this reply was already handled."); return; }
+    if (!claimed.matchedCount) { await showStatus(ctx, "expired"); return; }
     const user = await UserService.getUser(ticket.telegramId);
     const heading = user?.language === "bn" ? "💬 সাপোর্ট টিম" : "💬 Support team";
     try {
-        await bot.telegram.sendMessage(ticket.telegramId, `${heading}\n\n${body}`);
+        await bot.telegram.sendMessage(ticket.telegramId, `<b>${heading}</b>\n${escapeHtml(body)}`, { parse_mode: "HTML", ...supportFeedbackButtons(ticket, user?.language ?? "en", true) });
     } catch {
-        await ctx.reply("❌ Your reply could not be delivered. The user may have blocked the bot. Nothing was marked as sent.");
+        await showScreen(ctx, "<b>⚠️ Reply not delivered</b>\nYour reply could not be delivered. The user may have blocked the bot. Nothing was marked as sent.", []);
         return;
     }
     await append(ticket, "admin", body);
-    await ctx.reply(`✅ Reply sent through the bot to ID ${ticket.telegramId}. Their replies will come back here.`);
+    await ctx.reply(`<b>✅ Reply delivered</b>\nReply sent through the bot to ID ${ticket.telegramId}. Their replies will come back here.`, { parse_mode: "HTML" });
 }
 
 export async function handleSupportReplyCommand(ctx: Context) {
     if (!isSupportAdmin(ctx)) return;
     const text = ctx.message && "text" in ctx.message ? ctx.message.text : "";
     const match = /^\/reply(?:@\w+)?\s+(\d+)\s+([\s\S]+)$/.exec(text);
-    if (!match || !Number.isSafeInteger(Number(match[1]))) { await ctx.reply("Use /reply <Telegram ID> <message> to reply through the bot."); return; }
+    if (!match || !Number.isSafeInteger(Number(match[1]))) { await showScreen(ctx, "<b>💬 Reply through bot</b>\nUse /reply &lt;Telegram ID&gt; &lt;message&gt; to reply through the bot.", []); return; }
     const ticket = await SupportTicket.findOne({ telegramId: Number(match[1]), status: "open" }).lean();
-    if (!ticket) { await ctx.reply("No open support ticket for that user."); return; }
+    if (!ticket) { await showScreen(ctx, "<b>🆘 Ticket not found</b>\nNo open support ticket for that user.", []); return; }
     await sendAdminReply(ctx, ticket, match[2]);
 }
 
@@ -234,12 +211,12 @@ export async function handleAdminSupportReply(ctx: Context, text: string): Promi
     if (!ticket) {
         const reply = ctx.message && "reply_to_message" in ctx.message ? ctx.message.reply_to_message : undefined;
         if (reply && "text" in reply && /Reply to this message to (answer through|send to)|\/reply \d+ your message/.test(reply.text)) {
-            await ctx.reply("That support reply link is no longer active. Open the ticket again with /ticket.");
+            await showStatus(ctx, "expired");
             return true;
         }
         return false;
     }
-    if (ticket.status !== "open") { await ctx.reply("That support ticket is closed. Open a current ticket before replying."); return true; }
+    if (ticket.status !== "open") { await showStatus(ctx, "expired"); return true; }
     await sendAdminReply(ctx, ticket, text);
     return true;
 }
@@ -249,8 +226,9 @@ export async function handleSupportReplyButton(ctx: Context, data: string) {
     const [id, version] = data.slice(SUPPORT_REPLY_PREFIX.length).split(":");
     if (!/^\d+$/.test(id) || !/^\d+$/.test(version)) return;
     const ticket = await SupportTicket.findOne({ telegramId: Number(id), status: "open", raisedAt: new Date(Number(version)) }).lean();
-    if (!ticket) { await ctx.reply("This ticket has closed or changed. Open it again with /ticket."); return; }
-    const prompt = await ctx.reply(`Reply to this message to send to ID ${id} through the bot. /cancel to stop.`, {
+    if (!ticket) { await showStatus(ctx, "expired"); return; }
+    const prompt = await ctx.reply(`<b>💬 Reply through bot</b>\n<b>To user ${id}</b>\nReply to this message to send through the bot. /cancel to stop.`, {
+        parse_mode: "HTML",
         reply_markup: { force_reply: true, selective: true },
     });
     await registerAdminMessage(ticket, prompt.message_id);

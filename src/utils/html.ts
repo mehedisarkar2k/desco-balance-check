@@ -10,7 +10,7 @@ export function escapeHtml(value: unknown): string {
         .replace(/>/g, "&gt;");
 }
 
-/** An account or meter number reduced to its last digits, for logs. */
+/** An account or meter number reduced to its last digits, for cards and logs. */
 export function maskNumber(value?: string | null): string {
-    return value ? `…${value.slice(-3)}` : "N/A";
+    return value ? `••••${value.slice(-4)}` : "N/A";
 }

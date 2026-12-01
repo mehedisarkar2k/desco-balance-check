@@ -1,3 +1,4 @@
+import { escapeHtml } from "./html";
 import { Telegraf } from "telegraf";
 
 /**
@@ -86,9 +87,7 @@ export async function startBotWithRetry(bot: Telegraf, maxRetries = 5) {
                 try {
                     await bot.telegram.sendMessage(
                         932626321,
-                        `⚠️ <b>Bot Launch Issue</b>\n\n` +
-                        `<b>Error:</b> ${error.message}\n` +
-                        `<b>Retrying...</b> (${maxRetries} attempts total)`,
+                        `<b>⚠️ Bot launch issue</b>\n<b>Retrying connection</b>\n${escapeHtml(error.message)}\n${maxRetries} attempts total`,
                         { parse_mode: "HTML" }
                     );
                 } catch (notifyErr) {
@@ -103,10 +102,7 @@ export async function startBotWithRetry(bot: Telegraf, maxRetries = 5) {
                 try {
                     await bot.telegram.sendMessage(
                         932626321,
-                        `🚨 <b>Bot Launch Failed</b>\n\n` +
-                        `<b>Error:</b> ${error.message}\n` +
-                        `<b>Attempts:</b> ${maxRetries}\n` +
-                        `<b>Action Required:</b> Check logs and fix the issue`,
+                        `<b>🚨 Bot launch failed</b>\n<b>${maxRetries} attempts exhausted</b>\n${escapeHtml(error.message)}\nCheck logs and fix the issue.`,
                         { parse_mode: "HTML" }
                     );
                 } catch (notifyErr) {

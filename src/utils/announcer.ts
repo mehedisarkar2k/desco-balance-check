@@ -34,23 +34,23 @@ export function currentVersion(): string {
     return require("../../package.json").version;
 }
 
-export async function sendAnnouncementPreview(bot: Telegraf): Promise<void> {
+export async function sendAnnouncementPreview(bot: Telegraf, messageId?: number): Promise<void> {
     const text = pendingText;
     if (!text) return;
 
     const recipients = await reachableUserCount();
-    const message =
-        `<b>📢 New version ready to announce</b>\n\n` +
-        `This would reach <b>${recipients}</b> user${recipients === 1 ? "" : "s"}. Preview:\n\n` +
-        `━━━━━━━━━━━━━━\n${text}\n━━━━━━━━━━━━━━`;
+    const message = `<b>📢 Announcement preview</b>\n<b>${recipients} recipients</b>\nv${pendingVersion} · review before sending\n<blockquote expandable>${text.replace(/<\/?blockquote[^>]*>/g, "")}</blockquote>`;
     const buttons = Markup.inlineKeyboard([
-        [Markup.button.callback(`📢 Send to ${recipients} users`, ANNOUNCE_CONFIRM)],
+        [Markup.button.callback(`Send · ${recipients}`, ANNOUNCE_CONFIRM)],
         [Markup.button.callback("✏️ Change", ANNOUNCE_EDIT)],
-        [Markup.button.callback("🔕 Don't announce", ANNOUNCE_DISMISS)],
+        [Markup.button.callback("Skip", ANNOUNCE_DISMISS)],
     ]);
 
+    const send = (text: string, extra: Parameters<typeof bot.telegram.editMessageText>[4]) => messageId
+        ? bot.telegram.editMessageText(ADMIN_CHAT_ID, messageId, undefined, text, extra)
+        : bot.telegram.sendMessage(ADMIN_CHAT_ID, text, extra);
     try {
-        await bot.telegram.sendMessage(ADMIN_CHAT_ID, message, {
+        await send(message, {
             parse_mode: "HTML",
             ...buttons,
         });
@@ -59,7 +59,7 @@ export async function sendAnnouncementPreview(bot: Telegraf): Promise<void> {
         // What the admin approves is what goes out: markup Telegram rejected
         // here would fail for every user, and the version cannot be resent.
         pendingText = stripTelegramHtml(text);
-        await bot.telegram.sendMessage(ADMIN_CHAT_ID, stripTelegramHtml(message), buttons);
+        await send(stripTelegramHtml(message), buttons);
     }
 }
 
@@ -78,7 +78,8 @@ export async function offerVersionAnnouncement(bot: Telegraf) {
     if (await hasAnnounced(version)) return;
 
     pendingVersion = version;
-    pendingText = formatRelease(version, release);
+    const [heading, subtitle, ...notes] = formatRelease(version, release).split("\n");
+    pendingText = `${heading}\n${subtitle}\n<blockquote expandable>${notes.join("\n").trim()}</blockquote>`;
 
     await sendAnnouncementPreview(bot);
 }
@@ -87,13 +88,13 @@ export async function offerVersionAnnouncement(bot: Telegraf) {
 export async function sendPendingAnnouncement(bot: Telegraf): Promise<string> {
     const version = pendingVersion;
     const text = pendingText;
-    if (!version || !text) return "⚠️ No announcement is pending.";
+    if (!version || !text) return "<b>📢 No pending announcement</b>\nNothing to send.";
 
     // Claiming first means a crash mid-broadcast cannot re-send to everyone.
     if (!(await claimAnnouncement(version))) {
         pendingVersion = null;
         pendingText = null;
-        return `⚠️ v${version} was already announced.`;
+        return `<b>✅ Already announced</b>\nVersion ${version} will not be sent again.`;
     }
 
     pendingVersion = null;
@@ -101,10 +102,8 @@ export async function sendPendingAnnouncement(bot: Telegraf): Promise<string> {
     const result = await broadcast(bot, text);
     await recordAnnouncementResult(version, result);
 
-    return `✅ <b>v${version} announced</b>\n\n` +
-        `Sent: <b>${result.sent}</b>\n` +
-        `Unreachable (blocked bot): <b>${result.blocked}</b>\n` +
-        `Failed: <b>${result.failed}</b>`;
+    return `<b>✅ Announcement sent</b>\n<b>${result.sent} delivered</b>\n` +
+        `${result.blocked} unreachable · ${result.failed} failed\nVersion ${version}`;
 }
 
 export function dismissPendingAnnouncement(): string {
@@ -112,6 +111,6 @@ export function dismissPendingAnnouncement(): string {
     pendingVersion = null;
     pendingText = null;
     return version
-        ? `🔕 v${version} will not be announced. It will be offered again on next restart.`
-        : "🔕 Nothing pending.";
+        ? `<b>🔕 Announcement skipped</b>\nVersion ${version}\nIt will be offered again on restart.`
+        : "<b>📢 No pending announcement</b>\nNothing to send.";
 }

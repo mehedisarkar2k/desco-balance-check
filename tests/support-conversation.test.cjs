@@ -80,7 +80,9 @@ test('support details get an AI attempt and remain open until the customer confi
     assert.equal(records.get(123).stage, 'awaiting_feedback');
     assert.equal(records.get(123).status, 'open');
     assert.equal(records.get(123).aiAttempts, 1);
+    assert.equal(replies.length, 1);
     assert.match(replies[0].text, /7 kWh/);
+    assert.match(replies[0].text, /Did this solve it/);
     const data = replies[0].extra.reply_markup.inline_keyboard[0][0].callback_data;
     await handleSupportFeedback(ctx(999), data);
     assert.equal(records.get(123).status, 'open');

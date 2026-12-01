@@ -1,3 +1,5 @@
+import { escapeHtml } from "../utils/html";
+import { showStatus } from "../utils/statusCard";
 import { handleSettingsInput } from "./settings";
 import { Context } from "telegraf";
 import { UserService } from "../services/UserService";
@@ -48,16 +50,16 @@ export async function handleTextMessage(ctx: Context) {
         const current = getPendingText();
         userSessions.delete(userId);
         if (!current) {
-            await ctx.reply("⚠️ No announcement is pending.");
+            await ctx.reply("<b>📢 No pending announcement</b>\nNothing to send.", { parse_mode: "HTML" });
             return;
         }
-        await ctx.reply("✏️ Rewriting… ⏳");
+        const progress = await ctx.reply("<b>⏳ Rewriting</b>\nPreparing a new preview…", { parse_mode: "HTML" });
         try {
             const rewritten = await rewriteAnnouncement(current, text);
             setPendingText(rewritten);
-            await sendAnnouncementPreview(bot);
+            await sendAnnouncementPreview(bot, progress.message_id);
         } catch (error: any) {
-            await ctx.reply(`❌ Rewrite failed: ${String(error?.message || error).split("\n")[0]}`);
+            await ctx.reply(`<b>⚠️ Rewrite failed</b>\nYour previous draft is still available. Please try again.\n<blockquote expandable>${escapeHtml(String(error?.message || error).split("\n")[0])}</blockquote>`, { parse_mode: "HTML" });
         }
         return;
     }
@@ -75,13 +77,13 @@ export async function handleTextMessage(ctx: Context) {
 
         const user = await UserService.getUser(userId);
         if (!user || (!user.accountNo && !user.meterNo)) {
-            await ctx.reply("❌ Please set up your account using /start first.");
+            await showStatus(ctx, "missing");
             userSessions.delete(userId);
             return;
         }
 
         userSessions.delete(userId);
-        await ctx.reply(`Building your ${days}-day overview... ⏳`);
+
         await performOverview(ctx, { accountNo: user.accountNo, meterNo: user.meterNo }, days);
     }
 }

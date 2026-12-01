@@ -51,8 +51,8 @@ export function formatBalanceMessage(
     const recharge = facts.pendingRecharge;
     const pending = Boolean(recharge?.recharges.length);
     const days = pending ? recharge!.daysRemaining : usage?.daysRemaining;
-    const lines: string[] = [];
-    if (heading) lines.push(escapeHtml(heading));
+    const daily = /daily|scheduled|সময়মতো|দৈনিক/i.test(heading ?? "");
+    const lines: string[] = [`<b>${daily ? bn ? "🔔 দৈনিক ব্যালেন্স" : "🔔 Daily balance" : bn ? "🔋 ডেসকো ব্যালেন্স" : "🔋 DESCO balance"}</b>`];
     const low = balanceIsLow(data, usage, options, facts);
     if (days !== null && days !== undefined) {
         lines.push(`<b>${low ? "⚠️ " : ""}${bn ? `≈${Math.round(days)} দিন বাকি` : `≈${Math.round(days)} days left`}</b>${pending ? bn ? " আজকের রিচার্জসহ" : " incl. today's recharge" : ""}`);
@@ -66,8 +66,8 @@ export function formatBalanceMessage(
         if (usage) lines.push(`${bn ? "গড়" : "Average"}: ${money(usage.takaPerDay)} ${currency}/${bn ? "দিন" : "day"}`);
         if (!low) {
             const wasLow = data.balance <= options.thresholdTaka || Boolean(usage && data.balance / usage.takaPerDay <= options.thresholdDays);
-            lines.push(bn ? `✅ রিচার্জ আসছে।${wasLow ? " কম ব্যালেন্সের সতর্কতা বাতিল হয়েছে।" : ""}`
-                : `✅ Your recharge is on its way.${wasLow ? " Low-balance warning cancelled." : ""}`);
+            if (wasLow) lines.push(bn ? "✅ রিচার্জ আসছে। কম ব্যালেন্সের সতর্কতা বাতিল হয়েছে।"
+                : "✅ Your recharge is on its way. Low-balance warning cancelled.");
         }
     }
     if (low) lines.push(bn ? "⚠️ ব্যালেন্স কম · শীঘ্রই রিচার্জ করুন।" : "⚠️ Low balance · recharge soon.");

@@ -77,7 +77,10 @@ export async function checkAndNotifyUser(user: IUser, isHourlyCheck = false) {
             // Hourly checks run unattended; only the scheduled update reports failures,
             // otherwise a DESCO outage means 24 error messages a day.
             if (!isHourlyCheck) {
-                await sendTo(userId, `<b>❌ Error checking DESCO:</b> ${escapeHtml(result.error || "Unknown error")}`);
+                await sendTo(userId, user.language === "bn"
+                    ? `<b>⚠️ দৈনিক আপডেট পাওয়া যায়নি</b>\nDESCO-তে সংযোগ করা যায়নি। পরে আবার চেক করুন।\n<blockquote expandable>${escapeHtml(result.error || "Unknown error")}</blockquote>`
+                    : `<b>⚠️ Daily update unavailable</b>\nCouldn’t reach DESCO. Try checking again later.\n<blockquote expandable>${escapeHtml(result.error || "Unknown error")}</blockquote>`,
+                    { inline_keyboard: [[{ text: user.language === "bn" ? "আবার চেষ্টা" : "Try again", callback_data: "home_balance" }, { text: user.language === "bn" ? "‹ হোম" : "‹ Home", callback_data: "home" }]] });
             }
             return null;
         }
@@ -122,7 +125,7 @@ export async function checkAndNotifyUser(user: IUser, isHourlyCheck = false) {
             return data.balance;
         }
 
-        const heading = language === "bn" ? "🔔 সময়মতো আপডেট" : "🔔 Scheduled Update";
+        const heading = language === "bn" ? "🔔 দৈনিক ব্যালেন্স" : "🔔 Daily balance";
         await sendTo(userId, formatBalanceMessage(data, usage, cardOptions, heading, pending, result.report),
             balanceActions(userId, result.report, cardOptions, heading));
 

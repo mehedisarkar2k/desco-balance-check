@@ -1,3 +1,6 @@
+import { showScreen } from "./menu";
+import { showStatus } from "../utils/statusCard";
+import { escapeHtml } from "../utils/html";
 import { handleDelete } from "./privacy";
 import { Context, Markup } from "telegraf";
 import { UserService } from "../services/UserService";
@@ -35,7 +38,7 @@ export async function handleSupport(ctx: Context) {
     const senderId = ctx.from?.id;
     if (!senderId) return;
     if (ctx.chat?.type !== "private") {
-        await ctx.reply("Please send /support in a private chat with this bot.");
+        await showStatus(ctx, "private");
         return;
     }
 
@@ -50,8 +53,8 @@ export async function handleSupport(ctx: Context) {
         ? `অ্যাকাউন্টের সেটিংস বদলানোর অনুমতি চাইলে তবেই এই কোডটি এখানে পাঠাবেন: ${code} (15 মিনিটের জন্য)। অ্যাডমিন সর্বোচ্চ 1 ঘণ্টা অ্যাকাউন্টে সাহায্য করতে পারবেন।`
         : `Only if the admin asks for permission to change your account settings, send this code here: ${code} (valid for 15 minutes). Access lasts up to 1 hour.`;
     await ctx.reply((issue
-        ? (language === "bn" ? "🆘 আপনার সমস্যাটি পেয়েছি। AI সহকারী দেখে সাহায্যের চেষ্টা করছে। অ্যাডমিন এই সাপোর্ট কথোপকথন দেখতে পারবেন। /cancel দিয়ে সাধারণ চ্যাটে ফিরতে পারেন।" : "🆘 Your issue is saved. The AI assistant will try to help now. The admin can review this support conversation. Use /cancel to return to normal chat.")
-        : supportIntake(language)) + "\n\n" + consent, supportFeedbackButtons(ticket, language));
+        ? (language === "bn" ? "<b>💬 সাপোর্ট</b>\n<b>আপনার সমস্যাটি পেয়েছি</b>। AI সহকারী দেখে সাহায্যের চেষ্টা করছে। অ্যাডমিন এই সাপোর্ট কথোপকথন দেখতে পারবেন। /cancel দিয়ে সাধারণ চ্যাটে ফিরতে পারেন।" : "<b>💬 Support</b>\n<b>Your issue is saved</b>. The AI assistant will try to help now. The admin can review this support conversation. Use /cancel to return to normal chat.")
+        : supportIntake(language)) + `\n<blockquote expandable>${escapeHtml(consent)}</blockquote>`, { parse_mode: "HTML", ...supportFeedbackButtons(ticket, language) });
 
     if (senderId !== ADMIN_CHAT_ID && user) {
         const delivered = await notifySupportAdmin(ticket, "🆘 New support request");
@@ -79,18 +82,18 @@ export async function handleActAs(ctx: Context) {
     }
 
     if (!/^\d{6}$/.test(code)) {
-        await ctx.reply("❌ A support code is 6 digits.");
+        await showStatus(ctx, "code");
         return;
     }
 
     const user = await startActing(code);
     if (!user) {
-        await ctx.reply("❌ That code is wrong, already used or expired. Ask them to send /support for a new one.");
+        await showStatus(ctx, "badCode");
         return;
     }
 
     await ctx.reply(
-        `🛠 <b>Now acting for</b> ${describeUser(user)}.\n\n` +
+        `<b>🛠 Account help</b>\n<b>Now acting for</b> ${describeUser(user)}.\n` +
         "Commands and chat now apply to their account: /me, /balance, /update, /subscribe, /leave. " +
         `Ends with /done, or at ${timeInDhaka(actingFor()!.until)}.`,
         { parse_mode: "HTML" }
@@ -102,12 +105,12 @@ export async function handleDone(ctx: Context) {
 
     const current = actingFor();
     if (!current) {
-        await ctx.reply("You're not acting for anyone.");
+        await showScreen(ctx, "<b>🛠 No active session</b>\nYou're not acting for anyone. Your own account is active.", []);
         return;
     }
 
     await stopActing("done");
-    await ctx.reply(`✅ Stopped acting for ID ${current.userId}. You're back on your own account.`);
+    await ctx.reply(`<b>✅ Account help ended</b>\nStopped acting for ID ${current.userId}. You're back on your own account.`, { parse_mode: "HTML" });
 }
 
 export { handleDelete as handleLeave } from "./privacy";
@@ -137,14 +140,14 @@ export async function handleLeaveConfirm(ctx: Context, _data: string) {
 /** The admin's confirm button from asking the chat to remove someone. */
 export async function handleAdminRemove(ctx: Context, data: string) {
     if (ctx.from?.id !== ADMIN_CHAT_ID) {
-        await ctx.reply("❌ Not available.");
+        await showStatus(ctx, "unavailable");
         return;
     }
 
     const userId = Number(data.slice(ADMIN_REMOVE_PREFIX.length));
     const user = Number.isInteger(userId) ? await UserService.getUser(userId) : null;
     if (!user || userId === ADMIN_CHAT_ID) {
-        await ctx.reply("Nothing to remove: that user is already gone.");
+        await showScreen(ctx, "<b>✅ Already removed</b>\nNothing to remove: that user is already gone.", []);
         return;
     }
 
@@ -156,5 +159,5 @@ export async function handleAdminRemove(ctx: Context, data: string) {
     } else {
         await sendMessage(REMOVED_MESSAGE, userId);
     }
-    await ctx.reply(`✅ Removed ${who}. They've been told.`, { parse_mode: "HTML" });
+    await ctx.reply(`<b>✅ User removed</b>\nRemoved ${who}. They've been told.`, { parse_mode: "HTML" });
 }

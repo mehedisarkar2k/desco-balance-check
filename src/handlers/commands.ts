@@ -1,3 +1,5 @@
+import { showStatus } from "../utils/statusCard";
+import { showScreen } from "./menu";
 import { userLanguage } from "../ai/language";
 import { Context } from "telegraf";
 import { UserService } from "../services/UserService";
@@ -92,25 +94,15 @@ export async function handleUsage(ctx: Context) {
     const user = await UserService.getUser(userId);
 
     if (!user || (!user.accountNo && !user.meterNo)) {
-        await ctx.reply("❌ Please set up your account using /start first.");
+        await showStatus(ctx, "missing");
         return;
     }
 
-    await ctx.reply(
-        "📊 <b>Usage Overview</b>\n\nHow many days would you like to see?",
-        {
-            parse_mode: "HTML",
-            ...Markup.inlineKeyboard([
-                [
-                    Markup.button.callback("7 days", "usage_7"),
-                    Markup.button.callback("15 days", "usage_15"),
-                    Markup.button.callback("30 days", "usage_30"),
-                ],
-                [Markup.button.callback("✏️ Custom", "usage_custom")],
-                [Markup.button.callback("❌ Cancel", "cancel")],
-            ]),
-        }
-    );
+    const bn = userLanguage(user, ctx) === "bn";
+    await showScreen(ctx, bn ? "<b>📊 ব্যবহার</b>\nকত দিনের ব্যবহার দেখতে চান?" : "<b>📊 Usage</b>\nChoose a period", [
+        [7, 15, 30].map(days => ({ text: `${days} ${bn ? "দিন" : "days"}`, callback_data: `usage_${days}` })),
+        [{ text: bn ? "অন্য সময়" : "Custom", callback_data: "usage_custom" }, { text: bn ? "‹ হোম" : "‹ Home", callback_data: "home" }],
+    ]);
 }
 
 export async function handleRecharges(ctx: Context) {
@@ -120,24 +112,15 @@ export async function handleRecharges(ctx: Context) {
     const user = await UserService.getUser(userId);
 
     if (!user || (!user.accountNo && !user.meterNo)) {
-        await ctx.reply("❌ Please set up your account using /start first.");
+        await showStatus(ctx, "missing");
         return;
     }
 
-    await ctx.reply(
-        "💳 <b>Recharge History</b>\n\nWhich period would you like to see?",
-        {
-            parse_mode: "HTML",
-            ...Markup.inlineKeyboard([
-                [
-                    Markup.button.callback("30 days", "recharges_30"),
-                    Markup.button.callback("90 days", "recharges_90"),
-                    Markup.button.callback("1 year", "recharges_365"),
-                ],
-                [Markup.button.callback("❌ Cancel", "cancel")],
-            ]),
-        }
-    );
+    const bn = userLanguage(user, ctx) === "bn";
+    await showScreen(ctx, bn ? "<b>💳 রিচার্জ</b>\nসময় বেছে নিন" : "<b>💳 Recharges</b>\nChoose a period", [
+        [30, 90, 365].map(days => ({ text: days === 365 ? bn ? "১ বছর" : "1 year" : `${days} ${bn ? "দিন" : "days"}`, callback_data: `recharges_${days}` })),
+        [{ text: bn ? "‹ হোম" : "‹ Home", callback_data: "home" }],
+    ]);
 }
 
 export async function handleSubscribe(ctx: Context) {

@@ -1,3 +1,4 @@
+import { dailyScreen, rechargeScreen } from "../utils/reportActions";
 import { needsDescoConsent } from "../services/ConsentService";
 import { Type } from "@google/genai";
 import type { FunctionDeclaration } from "@google/genai";
@@ -26,7 +27,7 @@ import {
     getBalanceReport,
 } from "../utils/usage";
 import { balanceActions } from "../utils/balanceActions";
-import { formatBalanceMessage } from "../utils/balanceCard";
+import { balanceTimeFacts, formatBalanceMessage } from "../utils/balanceCard";
 import { dailyTableHtml, getDailyUsage, getRecharges } from "../utils/overview";
 import { Session, activeSessionCount, registerDisplay } from "./session";
 import { staleAsOf } from "../descoStore";
@@ -248,6 +249,7 @@ interface ProjectionInputs extends UsageScenario {
     /** The slabs future months are priced with, for showing the rates. */
     slabs: SlabSchedule | null;
     freshnessSources: unknown[];
+    report: import("../utils/usage").BalanceReport;
 }
 
 /**
@@ -273,6 +275,7 @@ async function projectionInputs(params: { accountNo?: string; meterNo?: string }
     if (!probe) return { error: "Could not work out the tariff from the readings." };
 
     return {
+        report: report.report,
         balance: data.balance,
         balanceDate: data.readingTime,
         ...scenario,
@@ -616,6 +619,7 @@ const TOOLS: Record<string, Tool> = {
                 language: ctx.language,
                 today,
                 until,
+                balanceTimeFacts: balanceTimeFacts(inputs.report.data, inputs.report, ctx.language),
                 balanceBDT: inputs.balance,
                 balanceRunsOutOn: runsOut,
                 away,
@@ -639,6 +643,7 @@ const TOOLS: Record<string, Tool> = {
                 today,
                 coverUntil: until,
                 ...(away ? { awayFrom: away.from, awayUntil: away.until, awayKwhPerDay: away.kwhPerDay } : {}),
+                balanceTimeFacts: balanceTimeFacts(inputs.report.data, inputs.report, ctx.language),
                 balanceBDT: inputs.balance,
                 balanceLastsUntil: runsOut ?? `past ${until}; no recharge needed`,
                 ...(runsOutWhileAway ? { runsOutWhileAway: true } : {}),
@@ -795,6 +800,7 @@ const TOOLS: Record<string, Tool> = {
                 amountBDT: amount,
                 rechargeOn,
                 away,
+                balanceTimeFacts: balanceTimeFacts(inputs.report.data, inputs.report, ctx.language),
                 balanceBDT: inputs.balance,
                 before: beforeRecharge ? phases.filter((p) => p.from < beforeRecharge) : phases,
                 after: beforeRecharge ? phases.filter((p) => p.from >= beforeRecharge) : [],
@@ -992,7 +998,7 @@ const TOOLS: Record<string, Tool> = {
                 daily: period?.entries.map(describeDay) ?? [],
                 displayTable:
                     period && period.entries.length > 0
-                        ? registerDisplay(ctx.session, dailyTableHtml(period.entries))
+                        ? registerDisplay(ctx.session, dailyScreen(ctx.userId, report, days, ctx.language).text)
                         : null,
             }, report.rows);
         },
@@ -1034,6 +1040,7 @@ const TOOLS: Record<string, Tool> = {
             }
 
             return withFreshness({
+                displayCard: registerDisplay(ctx.session, rechargeScreen(ctx.userId, result.recharges, days, ctx.language).text),
                 days,
                 count: result.recharges.length,
                 ...(result.recharges.length === 0

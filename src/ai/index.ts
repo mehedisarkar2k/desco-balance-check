@@ -1,3 +1,7 @@
+import { reportKeyboardForText } from "../utils/reportActions";
+import { showScreen } from "../handlers/menu";
+import { menuLabels } from "../utils/menuText";
+import { userLanguage } from "./language";
 import { balanceKeyboardForText } from "../utils/balanceActions";
 import { Context } from "telegraf";
 import { UserService } from "../services/UserService";
@@ -19,9 +23,9 @@ export { isAiConfigured, resetSession };
  * calls behind it -- over a formatting fault is the worse outcome.
  */
 async function replySafely(ctx: Context, text: string) {
-    const reply_markup = balanceKeyboardForText(userIdOf(ctx) ?? 0, text);
+    const reply_markup = balanceKeyboardForText(userIdOf(ctx) ?? 0, text) ?? reportKeyboardForText(userIdOf(ctx) ?? 0, text);
     try {
-        await ctx.reply(sanitizeTelegramHtml(text), { parse_mode: "HTML", reply_markup });
+        await showScreen(ctx, sanitizeTelegramHtml(text), reply_markup?.inline_keyboard ?? []);
     } catch (error: any) {
         if (!/parse entities|can't parse/i.test(error?.message ?? "")) throw error;
 
@@ -61,14 +65,21 @@ export async function handleAiMessage(ctx: Context, text: string) {
     const userId = userIdOf(ctx);
     if (!senderId || !userId) return;
 
+    const user = await UserService.getUser(userId);
+    const fallbackLanguage = userLanguage(user, ctx);
+    const labels = menuLabels(fallbackLanguage);
+    const rows = [
+        [{ text: labels.balance, callback_data: "home_balance" }, { text: labels.usage, callback_data: "home_usage" }],
+        [{ text: labels.recharges, callback_data: "home_recharges" }, { text: labels.plan, callback_data: "home_plan" }],
+        [{ text: labels.settings, callback_data: "settings" }, { text: labels.help, callback_data: "home_help" }],
+    ];
     if (!isAiConfigured()) {
-        await ctx.reply(
-            "🤖 Chat isn't set up yet. Use /help to see the available commands."
-        );
+        await showScreen(ctx, fallbackLanguage === "bn"
+            ? "<b>💬 চ্যাট এখন চালু নেই</b>\nমেনু থেকে ব্যালেন্স, ব্যবহার ও রিচার্জের ইতিহাস দেখুন।"
+            : "<b>💬 Chat unavailable</b>\nUse the menu to continue. Balance, usage and recharge history are available.", rows);
         return;
     }
 
-    const user = await UserService.getUser(userId);
     const { session, isNew } = getSession(senderId);
 
     await ctx.sendChatAction("typing");
@@ -115,14 +126,12 @@ export async function handleAiMessage(ctx: Context, text: string) {
         if (roleFor(senderId) === "admin") {
             const detail = String(error?.message || error).slice(0, 600);
             await ctx.reply(
-                `🤖 <b>AI request failed</b>\n\n<code>${escapeHtml(detail)}</code>`,
+                `<b>🚨 AI request failed</b>\n<blockquote expandable>${escapeHtml(detail)}</blockquote>`,
                 { parse_mode: "HTML" }
             );
             return;
         }
 
-        await ctx.reply(
-            "🤖 Sorry, I couldn't answer that just now. You can still use /balance, /usage or /recharges."
-        );
+        await showScreen(ctx, language === "bn" ? "<b>⚠️ উত্তর দেওয়া যায়নি</b>\nআবার চেষ্টা করুন। মেনু থেকেও তথ্য দেখতে পারেন।" : "<b>⚠️ Couldn’t answer</b>\nPlease try again. You can still use the account menu.", rows);
     }
 }

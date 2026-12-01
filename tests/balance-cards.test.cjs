@@ -198,3 +198,15 @@ test('Details and Back callbacks edit the same message; home shows compact time 
     await showHome(ctx);
     assert.match(edits[2].text, /Reading: 1 Dec 00:00 \(DESCO daily\) · Checked: 10:00 today · Last recharge: 1,500 BDT · 1 Dec 09:41/);
 });
+
+
+test('every balance card starts with its title and healthy pending recharges do not show cancellation', () => {
+    const healthy = report([recharge], 2000);
+    const text = formatBalanceMessage(healthy.data, healthy.usage, options, undefined, null, healthy);
+    assert.match(text, /^<b>🔋 DESCO balance<\/b>/);
+    assert.doesNotMatch(text, /recharge is on its way|warning cancelled/);
+    assert.match(formatBalanceMessage(healthy.data, healthy.usage, { ...options, language: 'bn' }, undefined, null, healthy), /^<b>🔋 ডেসকো ব্যালেন্স<\/b>/);
+    assert.match(formatBalanceMessage(healthy.data, healthy.usage, options, '🔔 Daily balance', null, healthy), /^<b>🔔 Daily balance<\/b>/);
+    const low = report();
+    assert.match(formatBalanceMessage(low.data, low.usage, options, undefined, null, low), /Your recharge is on its way.*warning cancelled/);
+});

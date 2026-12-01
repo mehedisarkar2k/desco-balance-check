@@ -1,7 +1,10 @@
+import { showStatus } from "../utils/statusCard";
 import { handleSetupCallback, showWelcome } from "./setup";
 import { handleSettingsCallback, showSettings } from "./settings";
 import { balanceAction } from "../utils/balanceActions";
-import { showHome } from "./menu";
+import { cardPage } from "../utils/cardPages";
+import { reportAction } from "../utils/reportActions";
+import { showHome, showScreen } from "./menu";
 import { handleHelp, handleUsage, handleRecharges } from "./commands";
 import { handleAiMessage } from "../ai";
 import { userLanguage } from "../ai/language";
@@ -27,7 +30,7 @@ import {
 import { ADMIN_REMOVE_PREFIX, userIdOf } from "../services/SupportService";
 import { LEAVE_CONFIRM_PREFIX, handleAdminRemove, handleLeaveConfirm } from "./support";
 import { startNumberStep } from "./onboarding";
-import { handleTicketCallback, TICKET_VIEW_PREFIX, TICKET_BALANCE_PREFIX, TICKET_RESOLVE_PREFIX } from "./tickets";
+import { showTickets, handleTicketCallback, TICKET_VIEW_PREFIX, TICKET_BALANCE_PREFIX, TICKET_RESOLVE_PREFIX } from "./tickets";
 import { handleSupportFeedback, handleSupportReplyButton, SUPPORT_FEEDBACK_PREFIX, SUPPORT_REPLY_PREFIX } from "./supportConversation";
 
 export async function handleCallbackQuery(ctx: Context) {
@@ -49,9 +52,22 @@ async function dispatchCallback(ctx: Context, answer: boolean) {
     if (data === "home") { userSessions.delete(userId); takePendingConsent(userId); await showHome(ctx); return; }
     if (data === "home_help") { await handleHelp(ctx); return; }
     if (data !== "cancel" && !(await ensureContextConsent(ctx, () => dispatchCallback(ctx, false)))) return;
+    if (data.startsWith("tickets_page:")) { await showTickets(ctx, data.split(":")[1]); return; }
+    if (data.startsWith("card_page:")) {
+        const screen = cardPage(ctx.from!.id, data);
+        if (screen) await showScreen(ctx, screen.text, screen.rows);
+        else await showScreen(ctx, "<b>↻ Card expired</b>\nOpen the latest ticket.", [[{ text: "‹ Home", callback_data: "home" }]]);
+        return;
+    }
+    if (data.startsWith("report:")) {
+        const screen = reportAction(userId, data);
+        if (screen) await showScreen(ctx, screen.text, screen.rows);
+        else await showScreen(ctx, tr(userLanguage(await UserService.getUser(userId), ctx), "<b>↻ Saved report expired</b>\nOpen a new report from Home.", "<b>↻ রিপোর্টের মেয়াদ শেষ</b>\nহোম থেকে নতুন রিপোর্ট খুলুন।"), [[{ text: "‹ Home", callback_data: "home" }]]);
+        return;
+    }
     if (data.startsWith("balance_details:") || data.startsWith("balance_back:")) {
         const screen = balanceAction(userId, data);
-        if (screen) await ctx.editMessageText(screen.text, { parse_mode: "HTML", reply_markup: screen.reply_markup });
+        if (screen) await showScreen(ctx, screen.text, screen.reply_markup.inline_keyboard);
         else await ctx.reply("This saved card has expired. Check your balance again.");
         return;
     }
@@ -80,27 +96,27 @@ async function dispatchCallback(ctx: Context, answer: boolean) {
     if (data === ANNOUNCE_CONFIRM || data === ANNOUNCE_DISMISS || data === ANNOUNCE_EDIT) {
         // Broadcasting reaches every user, so it stays with the admin alone.
         if (ctx.from?.id !== ADMIN_CHAT_ID) {
-            await ctx.reply("❌ Not available.");
+            await showStatus(ctx, "unavailable");
             return;
         }
 
         if (data === ANNOUNCE_DISMISS) {
-            await ctx.reply(dismissPendingAnnouncement());
+            await showScreen(ctx, dismissPendingAnnouncement(), []);
             return;
         }
 
         if (data === ANNOUNCE_EDIT) {
             if (!getPendingVersion()) {
-                await ctx.reply("⚠️ No announcement is pending.");
+                await showScreen(ctx, "<b>📢 No pending announcement</b>\nNothing to send.", []);
                 return;
             }
             userSessions.set(userId, { step: "announce_edit" });
-            await ctx.reply("✏️ What should change? Write it in any language, e.g. \"make it shorter\" or \"Banglay likho\". /cancel to stop.");
+            await showScreen(ctx, "<b>✏️ Edit announcement</b>\n<b>What should change?</b>\nTry “make it shorter” or “বাংলায় লিখুন”. /cancel to stop.", [[{ text: "Cancel", callback_data: "cancel" }]]);
             return;
         }
 
-        await ctx.reply("📢 Sending announcement...");
-        await ctx.reply(await sendPendingAnnouncement(bot), { parse_mode: "HTML" });
+        await showScreen(ctx, "<b>📢 Sending announcement</b>\nDelivery in progress…", []);
+        await showScreen(ctx, await sendPendingAnnouncement(bot), []);
         return;
     }
 
@@ -130,11 +146,11 @@ async function dispatchCallback(ctx: Context, answer: boolean) {
     if (data === "use_saved") {
         const user = await UserService.getUser(userId);
         if (!user || (!user.accountNo && !user.meterNo)) {
-            await ctx.reply("❌ No saved account details found. Please use /start to set up.");
+            await showStatus(ctx, "missing");
             return;
         }
 
-        await ctx.reply("Fetching balance using your saved account... ⏳");
+
         await performBalanceCheck(ctx, {
             accountNo: user.accountNo,
             meterNo: user.meterNo
@@ -144,19 +160,18 @@ async function dispatchCallback(ctx: Context, answer: boolean) {
 
         if (choice === "custom") {
             userSessions.set(userId, { step: "usage_custom_days" });
-            await ctx.reply(
-                `How many days would you like to see? (1–${MAX_OVERVIEW_DAYS})`
-            );
+            const language = userLanguage(await UserService.getUser(userId), ctx);
+            await showScreen(ctx, tr(language, `<b>📅 Custom period</b>\nSend 1–${MAX_OVERVIEW_DAYS} days.`, `<b>📅 সময় বেছে নিন</b>\n১–${MAX_OVERVIEW_DAYS} দিন লিখুন।`), [[{ text: tr(language, "Cancel", "বাতিল"), callback_data: "cancel" }]]);
             return;
         }
 
         const user = await UserService.getUser(userId);
         if (!user || (!user.accountNo && !user.meterNo)) {
-            await ctx.reply("❌ No saved account details found. Please use /start to set up.");
+            await showStatus(ctx, "missing");
             return;
         }
 
-        await ctx.reply(`Building your ${choice}-day overview... ⏳`);
+
         await performOverview(
             ctx,
             { accountNo: user.accountNo, meterNo: user.meterNo },
@@ -167,11 +182,11 @@ async function dispatchCallback(ctx: Context, answer: boolean) {
 
         const user = await UserService.getUser(userId);
         if (!user || (!user.accountNo && !user.meterNo)) {
-            await ctx.reply("❌ No saved account details found. Please use /start to set up.");
+            await showStatus(ctx, "missing");
             return;
         }
 
-        await ctx.reply("Loading your recharge history... ⏳");
+
         await performRechargeHistory(
             ctx,
             { accountNo: user.accountNo, meterNo: user.meterNo },

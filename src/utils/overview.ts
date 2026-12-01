@@ -9,15 +9,12 @@ import {
 } from "../desco";
 import { fetchedAtOf, staleAsOf } from "../descoStore";
 import { shiftDate } from "./dates";
-import { escapeHtml } from "./html";
 import {
     DailyDelta,
     UsageSummary,
     consumptionRange,
     dailyDeltas,
     summarizeUsage,
-    formatDayMonth,
-    forecastNote,
     todayInBillingZone,
     staleNote,
     USAGE_WINDOW_DAYS,
@@ -27,16 +24,6 @@ import {
 /** Bounds for the period the user may ask about. */
 export const MIN_OVERVIEW_DAYS = 1;
 export const MAX_OVERVIEW_DAYS = 90;
-
-/** Recharges listed in the overview, newest first. */
-const MAX_RECHARGES_SHOWN = 5;
-
-/**
- * Rows in the day-by-day table. DESCO only serves about 45 days of readings,
- * so this is a guard against an unexpectedly long response rather than a limit
- * users will normally meet.
- */
-const MAX_DAILY_ROWS = 45;
 
 export interface PeriodSummary {
     fromDate: string;
@@ -232,83 +219,6 @@ export async function getOverview(
     };
 }
 
-/**
- * Day-by-day table inside a <pre> block so the columns align in Telegram.
- * A step covering a gap is marked, since its figure is the total for several
- * days rather than for the one date shown.
- */
-/**
- * The aligned day-by-day table, as plain text for a <pre> block.
- *
- * Shared by /usage and the assistant, so a list of days always renders the
- * same way instead of however the model chose to format it.
- */
-export function renderDailyTable(entries: DailyDelta[]): string {
-    const body = entries.slice(-MAX_DAILY_ROWS).map((row) => {
-        const label = formatDayMonth(new Date(Date.parse(row.date)))
-            + (row.spanDays > 1 ? ` *${row.spanDays}d` : "");
-        // Cost per unit for the day. This is where the banded tariff becomes
-        // visible: the same kWh costs far more late in a month than early,
-        // which the kWh and BDT columns alone do not reveal.
-        const rate = row.kwh > 0 ? (row.taka / row.kwh).toFixed(2) + (row.slabChange ? "†" : "") : "—";
-        return `${label.padEnd(10)}${row.kwh.toFixed(2).padStart(6)}${row.taka.toFixed(2).padStart(8)}${rate.padStart(row.slabChange ? 8 : 7)}`;
-    });
-
-    return ["Date         kWh     BDT   Tariff", ...body].join("\n");
-}
-
-/** Footnotes for markers that appear in a day-by-day table. */
-function tableNotes(rows: DailyDelta[]): string[] {
-    const notes: string[] = [];
-    if (rows.some((row) => row.spanDays > 1)) {
-        notes.push("<i>* DESCO skipped a reading; that row covers several days.</i>");
-    }
-    if (rows.some((row) => row.slabChange)) {
-        notes.push(
-            "<i>† The slab changed that day, so the figure mixes rates and is not a DESCO tariff. " +
-            "Crossing 50 units in a month also re-prices the month's earlier units.</i>"
-        );
-    }
-    return notes;
-}
-
-/**
- * The table as it is sent: the <pre> block, plus a note when a row covers
- * several days, since "6 Sept *2d" means nothing on its own.
- */
-export function dailyTableHtml(entries: DailyDelta[]): string {
-    const rows = entries.slice(-MAX_DAILY_ROWS);
-    const lines = [`<pre>${renderDailyTable(rows)}</pre>`];
-
-    lines.push(...tableNotes(rows));
-    return lines.join("\n");
-}
-
-function formatDailyTable(entries: DailyDelta[]): string[] {
-    if (entries.length === 0) return [];
-
-    const rows = entries.slice(-MAX_DAILY_ROWS);
-
-    const lines = [
-        "",
-        "📅 <b>Day by day:</b>",
-        `<pre>${renderDailyTable(rows)}</pre>`,
-        "<i>Tariff = BDT per kWh that day. It climbs through the month and resets on the 1st.</i>",
-    ];
-
-    if (entries.length > rows.length) {
-        lines.push(`<i>Showing the most recent ${rows.length} of ${entries.length} days.</i>`);
-    }
-    lines.push(...tableNotes(rows));
-
-    return lines;
-}
-
-/**
- * Recharges for a period on their own, with the split between energy credit
- * and charges spelled out. The first recharge of a month carries that month's
- * demand charge, so two equal payments can credit very different amounts.
- */
 export async function getRecharges(
     params: FetchBalanceParams,
     requestedDays: number
@@ -333,170 +243,6 @@ export async function getRecharges(
 }
 
 
-/**
- * Recharges listed individually. A year of history can run past Telegram's
- * 4,096-character limit, which rejects the whole message and leaves the user
- * with only "Loading...", so older ones are summarised.
- */
-const MAX_RECHARGES_LISTED = 20;
-
-export function formatRechargeHistoryMessage(
-    recharges: RechargeRecord[],
-    requestedDays: number
-): string {
-    const lines = [`<b>💳 Recharge History — Last ${requestedDays} days</b>`];
-
-    if (recharges.length === 0) {
-        lines.push("", "<i>No recharges found in this period.</i>");
-        return lines.join("\n");
-    }
-
-    // Totals count only orders DESCO reports as successful. Adding every
-    // order counted one that had not gone through as money paid.
-    const confirmed = recharges.filter((r) => /success/i.test(r.orderStatus));
-    const unconfirmed = recharges.filter((r) => !/success/i.test(r.orderStatus));
-
-    const total = confirmed.reduce((sum, r) => sum + r.totalAmount, 0);
-    const energy = confirmed.reduce((sum, r) => sum + r.energyAmount, 0);
-    const charges = confirmed.reduce((sum, r) => sum + r.chargeAmount, 0);
-
-    lines.push("");
-    if (confirmed.length > 0) {
-        lines.push(
-            `<b>Paid:</b> <code>${total.toFixed(2)} BDT</code> across ${confirmed.length} recharge${confirmed.length === 1 ? "" : "s"}`,
-            `⚡ <b>Became energy:</b> <code>${energy.toFixed(2)} BDT</code>`,
-            `🧾 <b>Charges &amp; VAT:</b> <code>${charges.toFixed(2)} BDT</code>` +
-                (total > 0 ? ` (${((charges / total) * 100).toFixed(1)}%)` : "")
-        );
-    }
-    if (unconfirmed.length > 0) {
-        const pending = unconfirmed.reduce((sum, r) => sum + r.totalAmount, 0);
-        lines.push(
-            `⚠️ <b>${unconfirmed.length} order${unconfirmed.length === 1 ? "" : "s"} not confirmed</b> ` +
-            `(<code>${pending.toFixed(2)} BDT</code>, not counted above). Check ` +
-            `${unconfirmed.length === 1 ? "it" : "they"} reached your meter.`
-        );
-    }
-    lines.push("");
-
-    const stale = staleNote(recharges);
-
-    for (const r of recharges.slice(0, MAX_RECHARGES_LISTED)) {
-        const date = formatDayMonth(new Date(Date.parse(r.rechargeDate.slice(0, 10))));
-        const ok = /success/i.test(r.orderStatus);
-
-        lines.push(
-            `${ok ? "•" : "⚠️"} <b>${date}</b> — <code>${r.totalAmount.toFixed(2)} BDT</code>`,
-            `   energy <code>${r.energyAmount.toFixed(2)}</code> · charges <code>${r.chargeAmount.toFixed(2)}</code>`,
-            `   via ${escapeHtml(r.rechargeOperator)}${ok ? "" : ` · <b>${escapeHtml(r.orderStatus)}</b>`}`
-        );
-    }
-
-    if (recharges.length > MAX_RECHARGES_LISTED) {
-        lines.push(`<i>…and ${recharges.length - MAX_RECHARGES_LISTED} older recharge(s).</i>`);
-    }
-
-    if (stale) {
-        lines.push("", stale);
-    }
-
-    return lines.join("\n");
-}
-
-function formatRechargeLine(recharge: RechargeRecord): string {
-    // rechargeDate is "YYYY-MM-DD HH:mm:ss.S"; only the date is worth showing.
-    const date = formatDayMonth(new Date(Date.parse(recharge.rechargeDate.slice(0, 10))));
-    const failed = !/success/i.test(recharge.orderStatus);
-
-    return `  • ${date} — <code>${recharge.totalAmount.toFixed(0)} BDT</code> ` +
-        `(energy <code>${recharge.energyAmount.toFixed(2)}</code>)` +
-        (failed ? ` ⚠️ ${escapeHtml(recharge.orderStatus)}` : "");
-}
-
-export function formatOverviewMessage(overview: Overview): string {
-    const { requestedDays, balance, usage, period, recharges } = overview;
-    const lines: string[] = [];
-
-    lines.push(`<b>📊 Usage Overview — Last ${requestedDays} day${requestedDays === 1 ? "" : "s"}</b>`);
-
-    if (period) {
-        const from = formatDayMonth(new Date(Date.parse(period.fromDate)));
-        const to = formatDayMonth(new Date(Date.parse(period.toDate)));
-        lines.push(`<i>${from} – ${to}</i>`, "");
-
-        const unpublished = overview.daily?.yesterdayUnpublished ?? false;
-        if (unpublished) {
-            const yesterday = formatDayMonth(new Date(Date.parse(overview.daily!.yesterday)));
-            lines.push(`<i>ℹ️ DESCO has not published ${yesterday} yet, so the newest day shown is ${to}.</i>`, "");
-        }
-        if (period.days < requestedDays - (unpublished ? 1 : 0)) {
-            lines.push(`<i>⚠️ DESCO only has ${period.days} day(s) of readings for this range.</i>`, "");
-        }
-
-        lines.push(
-            `⚡ <b>Used:</b> <code>${period.totalKwh.toFixed(2)} kWh</code> · <code>${period.totalTaka.toFixed(2)} BDT</code>`,
-            `📉 <b>Daily avg:</b> <code>${period.kwhPerDay.toFixed(2)} kWh</code> · <code>${period.takaPerDay.toFixed(2)} BDT</code>`
-        );
-
-        if (period.highest && period.lowest && period.highest.date !== period.lowest.date) {
-            lines.push(
-                `🔺 <b>Busiest:</b> <code>${period.highest.kwh.toFixed(2)} kWh</code> on ${formatDayMonth(new Date(Date.parse(period.highest.date)))}`,
-                `🔻 <b>Quietest:</b> <code>${period.lowest.kwh.toFixed(2)} kWh</code> on ${formatDayMonth(new Date(Date.parse(period.lowest.date)))}`
-            );
-        }
-
-        lines.push(...formatDailyTable(period.entries));
-    } else {
-        lines.push("", "<i>No consumption readings available for this range.</i>");
-    }
-
-    if (balance) {
-        lines.push("", `💰 <b>Balance:</b> <code>${balance.balance.toFixed(2)} BDT</code>`);
-    } else {
-        lines.push("", "<i>💰 Balance unavailable right now — DESCO did not answer. The usage above is still accurate.</i>");
-    }
-
-    if (usage) {
-        const days = Math.floor(usage.daysRemaining);
-        lines.push(
-            `⏳ <b>Runs out:</b> <code>~${days} ${days === 1 ? "day" : "days"}</code> (around ${formatDayMonth(usage.runoutDate)})`
-        );
-    }
-
-    if (balance) {
-        lines.push(`⚡ <b>This month:</b> <code>${balance.currentMonthTaka.toFixed(2)} BDT</code>`);
-    }
-
-    if (recharges === null) {
-        lines.push("", "<i>Recharge history unavailable right now.</i>");
-    } else if (recharges.length === 0) {
-        lines.push("", `💳 <b>Recharges (last ${requestedDays}d):</b> none`);
-    } else {
-        // Labelled with the requested window, because recharge history reaches
-        // further back than the daily readings do.
-        const total = recharges.reduce((sum, r) => sum + r.totalAmount, 0);
-        lines.push(
-            "",
-            `💳 <b>Recharges (last ${requestedDays}d):</b> ${recharges.length} · <code>${total.toFixed(0)} BDT</code> total`
-        );
-        lines.push(...recharges.slice(0, MAX_RECHARGES_SHOWN).map(formatRechargeLine));
-
-        if (recharges.length > MAX_RECHARGES_SHOWN) {
-            lines.push(`  <i>…and ${recharges.length - MAX_RECHARGES_SHOWN} more</i>`);
-        }
-    }
-
-    if (balance) {
-        lines.push("", `📅 <b>Balance date:</b> <code>${formatDayMonth(new Date(Date.parse(balance.readingTime)))}</code>`);
-    }
-
-    if (usage) {
-        lines.push("", forecastNote("en"));
-    }
-
-    if (overview.staleLine) {
-        lines.push("", overview.staleLine);
-    }
-
-    return lines.join("\n");
-}
+export { renderDailyTable, dailyTableHtml } from "./dailyCard";
+export { formatRechargeHistoryMessage } from "./rechargeHistoryCard";
+export { formatOverviewMessage } from "./overviewCard";

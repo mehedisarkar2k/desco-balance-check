@@ -13,8 +13,7 @@
  */
 
 const ALLOWED_TAGS = new Set([
-    "b", "strong", "i", "em", "u", "ins", "s", "strike", "del",
-    "a", "code", "pre", "blockquote", "tg-spoiler", "span",
+    "b", "i", "u", "s", "a", "code", "pre", "blockquote", "tg-spoiler",
 ]);
 
 /** Tags carrying no meaning in Telegram that should become line breaks. */
@@ -64,11 +63,6 @@ function attributesFor(tag: string, raw: string): string {
     if (tag === "code") {
         const lang = /class\s*=\s*"(language-[\w+-]+)"/i.exec(raw);
         return lang ? ` class="${lang[1]}"` : "";
-    }
-
-    if (tag === "span") {
-        // Telegram only allows span for spoilers.
-        return /tg-spoiler/i.test(raw) ? ` class="tg-spoiler"` : "";
     }
 
     if (tag === "blockquote") {
@@ -168,7 +162,11 @@ export function sanitizeTelegramHtml(input: string): string {
         cursor = tagPattern.lastIndex;
 
         const closing = Boolean(match[1]);
-        const tag = match[2].toLowerCase();
+        const rawTag = match[2].toLowerCase();
+        // Normalize model aliases into the approved Telegram tag set.
+        const aliases: Record<string, string> = { strong: "b", em: "i", ins: "u", strike: "s", del: "s", span: "tg-spoiler" };
+        if (rawTag === "span" && !closing && !/tg-spoiler/i.test(match[3])) continue;
+        const tag = aliases[rawTag] ?? rawTag;
 
         // An unknown tag is dropped, but whatever it wrapped is kept.
         if (!ALLOWED_TAGS.has(tag)) continue;
