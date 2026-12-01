@@ -21,6 +21,7 @@ export const BOT_COMMANDS = [
     { command: "help", description: "View all available commands and how to use them" },
     { command: "support", description: "Contact the admin for help" },
     { command: "tickets", description: "Review open support tickets (admin)" },
+    { command: "release", description: "Preview this version's announcement (admin)" },
     { command: "cancel", description: "Stop the step you are in" },
 ] as const;
 

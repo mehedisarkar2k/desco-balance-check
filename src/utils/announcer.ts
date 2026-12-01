@@ -96,12 +96,12 @@ export async function sendAnnouncementPreview(bot: Telegraf, messageId?: number)
  * every user the moment it booted, with no chance to read the notes first or
  * to hold them back, and a bad announcement cannot be recalled.
  */
-export async function offerVersionAnnouncement(bot: Telegraf) {
+export async function offerVersionAnnouncement(bot: Telegraf): Promise<string> {
     const version = currentVersion();
     const release = releaseFor(version);
 
-    if (!release) return; // Nothing worth announcing for this version.
-    if (await hasAnnounced(version)) return;
+    if (!release) return report(`No release notes for v${version}; nothing to announce.`);
+    if (await hasAnnounced(version)) return report(`v${version} was already announced.`);
 
     pendingVersion = version;
     if (release.buildForUser) {
@@ -112,6 +112,13 @@ export async function offerVersionAnnouncement(bot: Telegraf) {
     }
 
     await sendAnnouncementPreview(bot);
+    return report(`Preview for v${version} sent to the admin.`);
+}
+
+/** Every outcome is logged: a silent return once hid why no preview arrived. */
+function report(outcome: string): string {
+    console.log(`Release announcement: ${outcome}`);
+    return outcome;
 }
 
 /** Runs the broadcast the admin approved. */

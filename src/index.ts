@@ -16,6 +16,7 @@ import { userIdOf } from "./services/SupportService";
 import { startBotWithRetry, markShuttingDown } from "./utils/botLauncher";
 import { BOT_COMMANDS } from "./botCommands";
 import { offerVersionAnnouncement } from "./utils/announcer";
+import { handleRelease } from "./handlers/release";
 import { escapeHtml } from "./utils/html";
 
 // Apply middleware
@@ -67,6 +68,7 @@ bot.command("done", handleDone);
 bot.command("tickets", handleTickets);
 bot.command("ticket", (ctx) => handleTicket(ctx));
 bot.command("reply", handleSupportReplyCommand);
+bot.command("release", handleRelease);
 
 // Register event handlers
 bot.on("callback_query", handleCallbackQuery);
