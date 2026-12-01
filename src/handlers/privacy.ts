@@ -8,8 +8,9 @@ import { userLanguage } from "../ai/language";
 import { deletionText, privacyLabels } from "../utils/privacyText";
 import { userSessions } from "./guidedSession";
 import { handleNumberStep, isNumberStep, startNumberStep } from "./onboarding";
-import { showScreen, button } from "./menu";
+import { showScreen, showHome, button } from "./menu";
 import { takePendingConsent } from "../services/ConsentService";
+import { RELEASE_CONTINUE, RELEASE_STOP_UPDATES } from "../utils/releaseNotice";
 import { refreshSchedules } from "../scheduler";
 
 /** Privacy actions always apply to the sender, including during admin support. */
@@ -28,13 +29,32 @@ export async function handleDelete(ctx: Context): Promise<void> {
 }
 
 export async function handlePrivacyCallback(ctx: Context, data: string): Promise<boolean> {
-    if (!["desco_consent_continue", "delete_data", "delete_data_confirm", "delete_everything_confirm"].includes(data)) return false;
+    if (!["desco_consent_continue", "delete_data", "delete_data_confirm", "delete_everything_confirm", RELEASE_CONTINUE, RELEASE_STOP_UPDATES].includes(data)) return false;
     const id = ctx.from?.id;
     if (!id) return true;
     if (data === "delete_data") { await handleDelete(ctx); return true; }
     const user = await UserService.getUser(id);
     const language = userLanguage(user, ctx);
     const session = userSessions.get(id);
+    if (data === RELEASE_STOP_UPDATES) {
+        // An old notice must never delete a subsequently configured account.
+        if (!user?.dataDeletedAt || user.accountNo || user.meterNo || userIdOf(ctx) !== id) return true;
+        await UserService.deleteUser(id);
+        takePendingConsent(id);
+        resetSession(id);
+        userSessions.delete(id);
+        await showScreen(ctx, language === "bn" ? "আপডেট বন্ধ করা হয়েছে। আপনার সব তথ্য মুছে ফেলা হয়েছে।" : "Updates stopped. All your data has been deleted.", []);
+        return true;
+    }
+    if (data === RELEASE_CONTINUE) {
+        // This notice is itself the consent prompt, including after a restart.
+        if (!user || user.dataDeletedAt || (!user.accountNo && !user.meterNo) || userIdOf(ctx) !== id || session?.step === "delete_confirm") return true;
+        await UserService.acceptDescoConsent(id);
+        userSessions.delete(id);
+        takePendingConsent(id);
+        await showHome(ctx);
+        return true;
+    }
     if (data === "desco_consent_continue") {
         if (userIdOf(ctx) !== id) {
             await ctx.reply("The account owner needs to give consent in their own chat.");

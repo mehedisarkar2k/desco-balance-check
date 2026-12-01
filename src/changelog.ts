@@ -5,24 +5,22 @@
  * without adding an entry deploys silently, which is the right default for
  * fixes users would not notice.
  */
-export interface Release {
+import { buildV3Notice, ReleaseMessage, ReleaseUser } from "./utils/releaseNotice";
+
+export type Release = {
     title: string;
     notes: string[];
-}
+    buildForUser?: never;
+} | {
+    title: string;
+    notes?: never;
+    buildForUser: (user: ReleaseUser) => ReleaseMessage;
+};
 
 export const CHANGELOG: Record<string, Release> = {
     "3.0.0": {
-        title: "DESCO changed its system. The bot works again, with a new look",
-        notes: [
-            "🔐 <b>Why it stopped.</b> DESCO closed the old way of reading balances. The bot now reads through its own DESCO portal login. It links your account only while reading it and unlinks it about a minute later, and it never reads your name, address or recharge tokens.",
-            "✅ <b>One tap needed.</b> Press <b>Continue</b> on the consent message the next time you use the bot. Until then the bot does not touch your account.",
-            "🏠 <b>New home menu.</b> Send /start: Balance, Usage, Recharges, Recharge plan, Settings and Help are one tap away.",
-            "🔋 <b>Clearer balance.</b> Days left comes first, and every card shows when DESCO took the reading, when the bot checked, and your last recharge.",
-            "⚡ <b>Recharged today?</b> DESCO's balance is a daily snapshot, so a new recharge appears the next day. The card now says so and shows the expected balance after charges.",
-            "📏 <b>Honest estimates.</b> Days with no use (house empty, meter offline) are left out of the average, and every forecast says how many days it is based on.",
-            "⚙️ <b>Settings in one place.</b> Change your number, reminder times, alert and language from one screen.",
-            "🗑 <b>Delete my data</b> any time with /delete: keep only your Telegram ID for updates, or delete everything.",
-        ],
+        title: "DESCO Bot is back",
+        buildForUser: buildV3Notice,
     },
     "2.1.0": {
         title: "Clearer balance, recharge help, and replies in your language",
@@ -80,6 +78,7 @@ export function releaseFor(version: string): Release | null {
 }
 
 export function formatRelease(version: string, release: Release): string {
+    if (release.buildForUser) return release.buildForUser({ telegramId: 0, accountNo: "sample" }).text;
     return [
         `<b>🎉 DESCO Bot updated · v${version}</b>`,
         `<i>${release.title}</i>`,

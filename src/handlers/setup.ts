@@ -8,6 +8,7 @@ import { beginNumberFlow, handleNumberStep, isNumberStep, startNumberStep } from
 import { menuLabels, tr } from "../utils/menuText";
 import { refreshSchedules } from "../scheduler";
 import { showSettings } from "./settings";
+import { RELEASE_SETUP, RELEASE_NUMBER_HELP } from "../utils/releaseNotice";
 import { numberUpdatedText } from "../utils/onboardingText";
 
 export async function showWelcome(ctx: Context) {
@@ -45,13 +46,18 @@ export async function showDefaults(ctx: Context) {
 }
 
 export async function handleSetupCallback(ctx: Context, data: string): Promise<boolean> {
-    if (!/^(setup_|welcome_|number_)/.test(data)) return false;
+    if (!/^(setup_|welcome_|number_)/.test(data) && data !== RELEASE_SETUP && data !== RELEASE_NUMBER_HELP) return false;
     const id = userIdOf(ctx);
     if (!id) return true;
     const draft = userSessions.get(id);
     const language = userLanguage(await UserService.getUser(id), ctx);
     const l = menuLabels(language);
-    if (data.startsWith("welcome_") && draft?.step === "setup_welcome") {
+    if (data === RELEASE_SETUP) {
+        await beginNumberFlow(ctx, "setup_number");
+    } else if (data === RELEASE_NUMBER_HELP) {
+        userSessions.set(id, { step: "setup_number", numberStep: "setup_number" });
+        await handleSetupCallback(ctx, "number_help");
+    } else if (data.startsWith("welcome_") && draft?.step === "setup_welcome") {
         await UserService.updateLanguage(id, data === "welcome_bn" ? "bn" : "en");
         await showWelcome(ctx);
     } else if (data === "setup_begin" && draft?.step === "setup_welcome") {

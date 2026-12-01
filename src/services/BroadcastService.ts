@@ -1,5 +1,6 @@
 import { Telegraf } from "telegraf";
 import { User } from "../models/User";
+import type { ReleaseMessage, ReleaseUser } from "../utils/releaseNotice";
 import { Announcement } from "../models/Announcement";
 
 /**
@@ -48,16 +49,19 @@ function retryAfterSeconds(error: any): number | null {
  * Delivery failures never abort the run: one blocked user must not stop the
  * rest of the broadcast.
  */
-export async function broadcast(bot: Telegraf, message: string): Promise<BroadcastResult> {
-    const users = await User.find({ blockedAt: { $exists: false } }).select("telegramId");
+export async function broadcast(bot: Telegraf, message: string | ((user: ReleaseUser) => ReleaseMessage)): Promise<BroadcastResult> {
+    const users = await reachableUsers();
     const result: BroadcastResult = { sent: 0, blocked: 0, failed: 0 };
 
     for (const user of users) {
+        const delivery = typeof message === "string" ? { text: message } : message(user);
+        const extra = {
+            parse_mode: "HTML" as const,
+            link_preview_options: { is_disabled: true },
+            reply_markup: delivery.reply_markup,
+        };
         try {
-            await bot.telegram.sendMessage(user.telegramId, message, {
-                parse_mode: "HTML",
-                link_preview_options: { is_disabled: true },
-            });
+            await bot.telegram.sendMessage(user.telegramId, delivery.text, extra);
             result.sent += 1;
         } catch (error: any) {
             const retryAfter = retryAfterSeconds(error);
@@ -66,11 +70,9 @@ export async function broadcast(bot: Telegraf, message: string): Promise<Broadca
                 // Rate limited: wait out the cooldown and give this user one retry.
                 await sleep((retryAfter + 1) * 1000);
                 try {
-                    await bot.telegram.sendMessage(user.telegramId, message, {
-                        parse_mode: "HTML",
-                        link_preview_options: { is_disabled: true },
-                    });
+                    await bot.telegram.sendMessage(user.telegramId, delivery.text, extra);
                     result.sent += 1;
+                    await sleep(SEND_GAP_MS);
                     continue;
                 } catch (retryError: any) {
                     error = retryError;
@@ -131,4 +133,10 @@ export async function hasAnnounced(version: string): Promise<boolean> {
 /** Users a broadcast would currently reach. */
 export async function reachableUserCount(): Promise<number> {
     return await User.countDocuments({ blockedAt: { $exists: false } });
+}
+
+/** Complete audience fields are needed for personalized releases and previews. */
+export async function reachableUsers(): Promise<ReleaseUser[]> {
+    return await User.find({ blockedAt: { $exists: false } })
+        .select("telegramId accountNo meterNo descoConsentAt dataDeletedAt language");
 }
