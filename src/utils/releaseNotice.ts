@@ -16,6 +16,15 @@ export function releaseUserType(user: ReleaseUser): ReleaseUserType {
     return needsDescoConsent(user) ? "consent" : "ready";
 }
 
+export type UserStatus = "blocked" | "deleted" | "new" | "consent" | "active";
+
+/** Shared admin status; release audiences remain the source of setup/consent rules. */
+export function userStatus(user: ReleaseUser & { blockedAt?: Date }): UserStatus {
+    if (user.blockedAt) return "blocked";
+    const type = releaseUserType(user);
+    return type === "ready" ? "active" : type;
+}
+
 export const RELEASE_CONTINUE = "release_consent_continue";
 export const RELEASE_SETUP = "release_setup";
 export const RELEASE_NUMBER_HELP = "release_number_help";
