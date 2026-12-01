@@ -20,13 +20,23 @@ export const BOT_COMMANDS = [
     { command: "subscribe", description: "Enable/disable automatic balance notifications" },
     { command: "help", description: "View all available commands and how to use them" },
     { command: "support", description: "Contact the admin for help" },
-    { command: "tickets", description: "Review open support tickets (admin)" },
-    { command: "release", description: "Preview this version's announcement (admin)" },
+    { command: "reply", description: "Reply to a user through the bot", admin: true },
+    { command: "tickets", description: "Review open support tickets (admin)", admin: true },
+    { command: "release", description: "Preview this version's announcement (admin)", admin: true },
     { command: "cancel", description: "Stop the step you are in" },
 ] as const;
 
+export const USER_COMMANDS = BOT_COMMANDS.filter(command => !("admin" in command));
+export const ADMIN_COMMANDS = BOT_COMMANDS.filter(command => "admin" in command);
+
+export async function registerBotCommands(telegram: Pick<import("telegraf").Telegram, "setMyCommands">, adminChatId: number) {
+    const commands = (items: readonly { command: string; description: string }[]) => items.map(({ command, description }) => ({ command, description }));
+    await telegram.setMyCommands(commands(USER_COMMANDS));
+    await telegram.setMyCommands(commands([...USER_COMMANDS, ...ADMIN_COMMANDS]), { scope: { type: "chat", chat_id: adminChatId } });
+}
+
 export function formatCommandList(exclude: string[] = []): string {
-    return BOT_COMMANDS
+    return USER_COMMANDS
         .filter(({ command }) => !exclude.includes(command))
         .map(({ command, description }) => `/${command} - ${description}`)
         .join("\n");

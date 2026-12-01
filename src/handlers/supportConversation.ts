@@ -1,4 +1,7 @@
-import { showScreen } from "./menu";
+import { randomUUID } from "node:crypto";
+import { userSessions } from "./guidedSession";
+import type { IUser } from "../models/User";
+import { showScreen, button } from "./menu";
 import { showStatus } from "../utils/statusCard";
 import { notifySupportAdmin, registerAdminMessage } from "../utils/supportAdmin";
 import { escapeHtml } from "../utils/html";
@@ -6,7 +9,7 @@ import { Context, Markup } from "telegraf";
 import { ADMIN_CHAT_ID, bot } from "../bot";
 import { ISupportTicket, SupportTicket, TicketMessage } from "../models/SupportTicket";
 import { UserService } from "../services/UserService";
-import { SUPPORT_THREAD_MS } from "../services/SupportTicketService";
+import { raiseSupportTicket, SUPPORT_THREAD_MS } from "../services/SupportTicketService";
 import { answerSupport } from "../ai/supportAgent";
 import { detectReplyLanguage, ReplyLanguage } from "../ai/language";
 import { escalationNotice } from "../utils/supportText";
@@ -171,10 +174,10 @@ export async function pauseSupportConversation(ctx: Context) {
     await SupportTicket.updateOne({ telegramId: ctx.from?.id, status: "open" }, { $unset: { activeUntil: 1 } });
 }
 
-async function sendAdminReply(ctx: Context, ticket: ISupportTicket, text: string) {
+async function sendAdminReply(ctx: Context, ticket: ISupportTicket, text: string, sourceMessageId?: number) {
     const body = text.trim();
     if (!body || body.length > 3000) { await showScreen(ctx, "<b>⚠️ Check the reply</b>\nWrite a reply between 1 and 3000 characters. Split longer replies into separate messages.", []); return; }
-    const messageId = ctx.message?.message_id;
+    const messageId = sourceMessageId ?? ctx.message?.message_id;
     if (!messageId) return;
     const claimed = await SupportTicket.updateOne({
         ...filter(ticket), $or: [{ lastAdminMessageId: { $lt: messageId } }, { lastAdminMessageId: { $exists: false } }],
@@ -184,7 +187,12 @@ async function sendAdminReply(ctx: Context, ticket: ISupportTicket, text: string
     const heading = user?.language === "bn" ? "💬 সাপোর্ট টিম" : "💬 Support team";
     try {
         await bot.telegram.sendMessage(ticket.telegramId, `<b>${heading}</b>\n${escapeHtml(body)}`, { parse_mode: "HTML", ...supportFeedbackButtons(ticket, user?.language ?? "en", true) });
-    } catch {
+    } catch (error: any) {
+        if ((error?.response?.error_code ?? error?.code) === 403) {
+            await UserService.markBlocked(ticket.telegramId);
+            await showScreen(ctx, "<b>⚠️ Reply not delivered</b>\nThe user blocked the bot or is no longer reachable. They have been marked blocked.", []);
+            return;
+        }
         await showScreen(ctx, "<b>⚠️ Reply not delivered</b>\nYour reply could not be delivered. The user may have blocked the bot. Nothing was marked as sent.", []);
         return;
     }
@@ -192,19 +200,108 @@ async function sendAdminReply(ctx: Context, ticket: ISupportTicket, text: string
     await ctx.reply(`<b>✅ Reply delivered</b>\nReply sent through the bot to ID ${ticket.telegramId}. Their replies will come back here.`, { parse_mode: "HTML" });
 }
 
-export async function handleSupportReplyCommand(ctx: Context) {
-    if (!isSupportAdmin(ctx)) return;
-    const text = ctx.message && "text" in ctx.message ? ctx.message.text : "";
-    const match = /^\/reply(?:@\w+)?\s+(\d+)\s+([\s\S]+)$/.exec(text);
-    if (!match || !Number.isSafeInteger(Number(match[1]))) { await showScreen(ctx, "<b>💬 Reply through bot</b>\nUse /reply &lt;Telegram ID&gt; &lt;message&gt; to reply through the bot.", []); return; }
-    const ticket = await SupportTicket.findOne({ telegramId: Number(match[1]), status: "open" }).lean();
-    if (!ticket) { await showScreen(ctx, "<b>🆘 Ticket not found</b>\nNo open support ticket for that user.", []); return; }
-    await sendAdminReply(ctx, ticket, match[2]);
+export const REPLY_PICK_PREFIX = "reply_pick:";
+type ReplyContact = Pick<IUser, "telegramId" | "firstName" | "lastName" | "username">;
+
+function reachable(user: IUser | null, id: number): user is IUser {
+    return !!user && user.telegramId === id && id !== ADMIN_CHAT_ID && !user.blockedAt && !user.dataDeletedAt;
 }
 
-/** Only genuine replies to stored support messages are relayed; arbitrary admin chat stays normal. */
+async function replyToUser(ctx: Context, id: number, text: string, messageId?: number) {
+    if (!text.trim() || text.trim().length > 3000) {
+        await showScreen(ctx, "<b>⚠️ Check the reply</b>\nWrite a reply between 1 and 3000 characters. Split longer replies into separate messages.", []);
+        return;
+    }
+    const user = await UserService.getUser(id);
+    if (!reachable(user, id)) {
+        await showScreen(ctx, "<b>⚠️ User unavailable</b>\nNo reachable user found. Blocked and deleted users cannot receive replies.", []);
+        return;
+    }
+    const ticket = await SupportTicket.findOne({ telegramId: id, status: "open" }).lean()
+        ?? await raiseSupportTicket(id, "Admin started a support conversation.");
+    if (ticket) await sendAdminReply(ctx, ticket, text, messageId);
+}
+
+async function showReplyPicker(ctx: Context, matches?: ReplyContact[], pendingText?: string) {
+    const tickets = await SupportTicket.find({ status: "open" }).sort({ raisedAt: -1 }).select("telegramId").lean();
+    const openIds = tickets.map(ticket => ticket.telegramId).filter(id => id !== ADMIN_CHAT_ID);
+    let users: ReplyContact[];
+    if (matches) {
+        users = [...matches.filter(user => openIds.includes(user.telegramId)), ...matches.filter(user => !openIds.includes(user.telegramId))].slice(0, 12);
+    } else {
+        const open = openIds.length ? await UserService.replyRecipients({ ids: openIds, limit: 12 }) : [];
+        const other = open.length < 12 ? await UserService.replyRecipients({ exclude: [ADMIN_CHAT_ID, ...openIds], limit: 12 - open.length }) : [];
+        users = [...open, ...other];
+    }
+    const draftId = randomUUID().slice(0, 8);
+    userSessions.set(ADMIN_CHAT_ID, { step: "support_reply_pick", replyDraftId: draftId,
+        replyRecipientIds: users.map(user => user.telegramId), pendingText, replyMessageId: ctx.message?.message_id });
+    await showScreen(ctx, users.length ? "<b>💬 Reply to a user</b>\nChoose who to reply to." : "<b>💬 No users found</b>\nNo reachable users match that name.", [
+        ...users.map(user => [button(Array.from(`${openIds.includes(user.telegramId) ? "🆘 " : ""}${user.firstName || user.telegramId}${user.username ? ` (@${user.username})` : ""}`).slice(0, 60).join(""), `${REPLY_PICK_PREFIX}${draftId}:${user.telegramId}`)]),
+        [button("‹ Cancel", `${REPLY_PICK_PREFIX}${draftId}:cancel`)],
+    ]);
+}
+
+export async function handleReplyPicker(ctx: Context, data: string) {
+    if (!isSupportAdmin(ctx)) return;
+    const [draftId, target] = data.slice(REPLY_PICK_PREFIX.length).split(":");
+    const draft = userSessions.get(ADMIN_CHAT_ID);
+    if (!draft || draft.step !== "support_reply_pick" || draft.replyDraftId !== draftId) {
+        await showScreen(ctx, "Reply picker expired. Send /reply to start again.", []); return;
+    }
+    if (target === "cancel") {
+        userSessions.delete(ADMIN_CHAT_ID);
+        await showScreen(ctx, "Cancelled. Step closed.", []); return;
+    }
+    const id = Number(target);
+    if (!draft.replyRecipientIds?.includes(id)) return;
+    const user = await UserService.getUser(id);
+    if (!reachable(user, id)) { await showScreen(ctx, "This user is no longer reachable. Send /reply to choose another user.", []); return; }
+    if (draft.pendingText) {
+        userSessions.delete(ADMIN_CHAT_ID);
+        await showScreen(ctx, `💬 Reply to <b>${escapeHtml(user.firstName || String(id))}</b>`, []);
+        await replyToUser(ctx, id, draft.pendingText, draft.replyMessageId);
+        return;
+    }
+    userSessions.set(ADMIN_CHAT_ID, { step: "support_reply_message", replyTargetId: id });
+    await showScreen(ctx, `💬 Reply to <b>${escapeHtml(user.firstName || String(id))}</b>\nType your message. /cancel to stop.`, []);
+}
+
+export async function handleSupportReplyCommand(ctx: Context) {
+    if (!isSupportAdmin(ctx)) return;
+    userSessions.delete(ADMIN_CHAT_ID);
+    const text = ctx.message && "text" in ctx.message ? ctx.message.text : "";
+    const input = text.replace(/^\/reply(?:@\w+)?(?:\s+|$)/, "").trim();
+    if (!input) { await showReplyPicker(ctx); return; }
+    const numeric = /^(\d+)\s+([\s\S]+)$/.exec(input);
+    if (numeric && Number.isSafeInteger(Number(numeric[1]))) {
+        await replyToUser(ctx, Number(numeric[1]), numeric[2]); return;
+    }
+    const first = input.split(/\s+/)[0].replace(/^@/, "");
+    const candidates = await UserService.replyRecipients({ search: first, exclude: [ADMIN_CHAT_ID], limit: 0 });
+    const matched = candidates.flatMap(user => {
+        const names = [user.firstName, [user.firstName, user.lastName].filter(Boolean).join(" "), user.username, user.username && `@${user.username}`].filter((name): name is string => !!name);
+        const name = names.sort((a, b) => b.length - a.length).find(name => input.toLowerCase().startsWith(name.toLowerCase()) && /\s/.test(input[name.length] ?? ""));
+        return name ? [{ user, length: name.length }] : [];
+    });
+    const longest = Math.max(...matched.map(match => match.length));
+    const matches = matched.filter(match => match.length === longest);
+    if (matches.length === 1) { await replyToUser(ctx, matches[0].user.telegramId, input.slice(longest).trim()); return; }
+    await showReplyPicker(ctx, matches.map(match => match.user), matches.length ? input.slice(longest).trim() : undefined);
+}
+
+/** Relay the selected recipient draft or a genuine reply to a stored support message. */
 export async function handleAdminSupportReply(ctx: Context, text: string): Promise<boolean> {
     if (!isSupportAdmin(ctx) || text.startsWith("/")) return false;
+    const draft = userSessions.get(ADMIN_CHAT_ID);
+    if (draft?.step === "support_reply_message" && draft.replyTargetId) {
+        if (!text.trim() || text.trim().length > 3000) {
+            await showScreen(ctx, "Write a reply between 1 and 3000 characters. /cancel to stop.", []); return true;
+        }
+        userSessions.delete(ADMIN_CHAT_ID);
+        await replyToUser(ctx, draft.replyTargetId, text);
+        return true;
+    }
     const repliedTo = ctx.message && "reply_to_message" in ctx.message ? ctx.message.reply_to_message?.message_id : undefined;
     if (!repliedTo) return false;
     const ticket = await SupportTicket.findOne({ adminMessageIds: repliedTo }).lean();

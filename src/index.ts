@@ -1,5 +1,5 @@
 import { handleDelete } from "./handlers/privacy";
-import { bot, sendMessage } from "./bot";
+import { ADMIN_CHAT_ID, bot, sendMessage } from "./bot";
 import { startScheduler } from "./scheduler";
 import { connectDatabase } from "./database";
 import { sweepLinkedAccounts } from "./desco/slots";
@@ -14,7 +14,7 @@ import { handleTickets, handleTicket } from "./handlers/tickets";
 import { handleSupportReplyCommand } from "./handlers/supportConversation";
 import { userIdOf } from "./services/SupportService";
 import { startBotWithRetry, markShuttingDown } from "./utils/botLauncher";
-import { BOT_COMMANDS } from "./botCommands";
+import { BOT_COMMANDS, registerBotCommands } from "./botCommands";
 import { offerVersionAnnouncement } from "./utils/announcer";
 import { handleRelease } from "./handlers/release";
 import { escapeHtml } from "./utils/html";
@@ -127,7 +127,7 @@ async function authenticateWithRetry(attempts = 5) {
         // Telegram keeps the command menu server-side, so it has to be pushed
         // on every start or it silently keeps whatever was set previously.
         try {
-            await bot.telegram.setMyCommands([...BOT_COMMANDS]);
+            await registerBotCommands(bot.telegram, ADMIN_CHAT_ID);
             console.log(`✅ Registered ${BOT_COMMANDS.length} commands with Telegram`);
         } catch (cmdError: any) {
             console.error("⚠️ Failed to register command menu:", cmdError.message);

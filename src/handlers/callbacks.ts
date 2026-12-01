@@ -31,7 +31,7 @@ import { ADMIN_REMOVE_PREFIX, userIdOf } from "../services/SupportService";
 import { LEAVE_CONFIRM_PREFIX, handleAdminRemove, handleLeaveConfirm } from "./support";
 import { startNumberStep } from "./onboarding";
 import { showTickets, handleTicketCallback, TICKET_VIEW_PREFIX, TICKET_BALANCE_PREFIX, TICKET_RESOLVE_PREFIX } from "./tickets";
-import { handleSupportFeedback, handleSupportReplyButton, SUPPORT_FEEDBACK_PREFIX, SUPPORT_REPLY_PREFIX } from "./supportConversation";
+import { handleReplyPicker, REPLY_PICK_PREFIX, handleSupportFeedback, handleSupportReplyButton, SUPPORT_FEEDBACK_PREFIX, SUPPORT_REPLY_PREFIX } from "./supportConversation";
 
 export async function handleCallbackQuery(ctx: Context) {
     await dispatchCallback(ctx, true);
@@ -44,6 +44,8 @@ async function dispatchCallback(ctx: Context, answer: boolean) {
     if (!userId || !data) return;
 
     if (answer) await ctx.answerCbQuery();
+
+    if (data.startsWith(REPLY_PICK_PREFIX)) { await handleReplyPicker(ctx, data); return; }
 
     if (await handlePrivacyCallback(ctx, data)) return;
     if (await handleSetupCallback(ctx, data)) return;

@@ -3,6 +3,10 @@ import type { ReplyLanguage } from "../ai/language";
 
 export interface GuidedStep {
     step: string;
+    replyRecipientIds?: number[];
+    replyTargetId?: number;
+    replyDraftId?: string;
+    replyMessageId?: number;
     number?: string;
     numberStep?: string;
     kind?: NumberKind;

@@ -3,6 +3,20 @@ import type { ReplyLanguage } from "../ai/language";
 import type { NumberKind } from "../utils/onboardingText";
 
 export class UserService {
+    /** Reachable contacts, newest activity first; only contact identity is selected. */
+    static async replyRecipients(options: { ids?: number[]; exclude?: number[]; search?: string; limit?: number } = {}) {
+        const query: Record<string, unknown> = {
+            blockedAt: { $exists: false }, dataDeletedAt: { $exists: false },
+            telegramId: options.ids ? { $in: options.ids } : { $nin: options.exclude ?? [] },
+        };
+        if (options.search) {
+            const escaped = options.search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            query.$or = [{ firstName: new RegExp(`^${escaped}(?:\\s|$)`, "i") }, { username: new RegExp(`^${escaped}$`, "i") }];
+        }
+        return User.find(query).select("telegramId firstName lastName username language updatedAt")
+            .sort({ updatedAt: -1, telegramId: 1 }).limit(options.limit ?? 12).lean();
+    }
+
     /** Find or create a user. */
     static async findOrCreate(telegramId: number, userData?: {
         username?: string;
