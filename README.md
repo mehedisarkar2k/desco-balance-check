@@ -18,7 +18,7 @@ A Telegram bot to check DESCO (Dhaka Electric Supply Company) electricity balanc
 - **Burn Rate**: Average daily spend in BDT and kWh, from your last 14 days of readings
 - **Custom Forecasts**: Ask for a specific daily usage ("use 7 kWh"), an increase ("1–3% more use"), or a different averaging window ("last 5 days"). Balance runway, recharge plans and monthly estimates recalculate the slabs with those assumptions.
 - **Usage Overview**: `/usage` reports any period up to 90 days — total consumption, daily average, highest/lowest day, and recharges in that window
-- **Multiple API Support**: Automatically tries both `unified` and `tkdes` API endpoints
+- **DESCO Portal Login**: Reads data through the bot's own portal profile, linking an account only while reading it
 - **Flexible Input**: Use saved account details or enter custom ones
 - **SSL Certificate Handling**: Handles certificate issues gracefully
 
@@ -32,6 +32,10 @@ A Telegram bot to check DESCO (Dhaka Electric Supply Company) electricity balanc
 - **Subscribe/Unsubscribe**: Easy toggle for notifications
 
 ## A note on DESCO's API 📝
+
+Since December 2026 DESCO's data needs a signed-in portal account. The bot signs in with its own
+portal profile (`DESCO_USERNAME` / `DESCO_PASSWORD`), links a user's account only while reading it,
+and unlinks it about a minute later, so nothing stays linked at rest. Users give consent first.
 
 `getBalance` returns a field named `currentMonthConsumption`. Despite the name it is
 **month-to-date cost in BDT, not kWh** — it matches the `consumedTaka` series from
@@ -100,6 +104,8 @@ yarn install
 TELEGRAM_BOT_TOKEN=your_bot_token_here
 TELEGRAM_CHAT_ID=your_admin_chat_id
 DB_URL=mongodb+srv://username:password@cluster.mongodb.net
+DESCO_USERNAME=bot_portal_mobile_or_email
+DESCO_PASSWORD=bot_portal_password
 ACCOUNT_NO=your_default_account_no
 METER_NO=your_default_meter_no
 THRESHOLD=100
