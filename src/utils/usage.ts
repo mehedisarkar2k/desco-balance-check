@@ -36,6 +36,10 @@ export interface UsageSummary {
     sampleDays: number;
     /** True when the runway was priced against the tariff, not a flat average. */
     tariffAware: boolean;
+    /** Days with use that the average is based on. */
+    activeDays?: number;
+    /** Days with no recorded use inside that span, left out of the average. */
+    skippedDays?: number;
     /** The most recent day DESCO has a reading for. */
     latestDay?: DailyDelta;
     /**
@@ -168,7 +172,7 @@ export function summarizeUsage(
     readingTime: string,
     allRows: DailyConsumption[] = rateRows
 ): UsageSummary | null {
-    const deltas = dailyDeltas(rateRows);
+    const { deltas, skippedDays } = activeDeltas(dailyDeltas(rateRows), dailyDeltas(allRows));
     if (deltas.length === 0) return null;
 
     const taka = deltas.reduce((sum, d) => sum + d.taka, 0);
@@ -193,6 +197,8 @@ export function summarizeUsage(
             runoutDate: runway.runoutDate,
             sampleDays: days,
             tariffAware: true,
+            activeDays: days,
+            skippedDays,
         };
     }
 
@@ -205,7 +211,32 @@ export function summarizeUsage(
         runoutDate: new Date(Date.parse(readingTime) + daysRemaining * DAY_MS),
         sampleDays: days,
         tariffAware: false,
+        activeDays: days,
+        skippedDays,
     };
+}
+
+const MIN_ACTIVE_DAYS = 7;
+const spanOf = (deltas: DailyDelta[]) => deltas.reduce((sum, d) => sum + d.spanDays, 0);
+
+/**
+ * Days with no recorded use (house empty, meter not reporting) would drag the
+ * average down and stretch the runway, so they are left out. When the window
+ * has too few days with use, earlier days fill it from the longer series.
+ */
+export function activeDeltas(windowDeltas: DailyDelta[], allDeltas: DailyDelta[]): { deltas: DailyDelta[]; skippedDays: number } {
+    let deltas = windowDeltas.filter((d) => d.kwh > 0);
+    if (spanOf(deltas) < MIN_ACTIVE_DAYS) {
+        const pool = allDeltas.filter((d) => d.kwh > 0);
+        const picked: DailyDelta[] = [];
+        for (let i = pool.length - 1; i >= 0 && spanOf(picked) < MIN_ACTIVE_DAYS; i--) picked.unshift(pool[i]);
+        if (spanOf(picked) > spanOf(deltas)) deltas = picked;
+    }
+    if (deltas.length === 0) return { deltas, skippedDays: 0 };
+    const from = deltas[0].date;
+    const source = allDeltas.length >= windowDeltas.length ? allDeltas : windowDeltas;
+    const skippedDays = spanOf(source.filter((d) => d.date >= from && d.kwh <= 0));
+    return { deltas, skippedDays };
 }
 
 export interface BalanceReport {
@@ -352,10 +383,15 @@ export function staleNote(...sources: unknown[]): string | null {
  * recent use and the slab rates, so a hotter week or guests staying will
  * shorten it.
  */
-export function forecastNote(language: ReplyLanguage): string {
-    return language === "bn"
-        ? "<i>ℹ️ কত দিন চলবে তা সাম্প্রতিক ব্যবহার ও স্ল্যাব রেট থেকে অনুমান।</i>"
-        : "<i>ℹ️ Days left is an estimate from your recent use and the slab rates.</i>";
+export function forecastNote(language: ReplyLanguage, usage?: UsageSummary | null): string {
+    const days = usage?.activeDays ?? usage?.sampleDays;
+    const skipped = usage?.skippedDays ?? 0;
+    if (language === "bn") {
+        const basis = days ? `${days} দিনের ব্যবহারের ভিত্তিতে${skipped ? ` (ব্যবহারহীন ${skipped} দিন বাদ)` : ""}` : "সাম্প্রতিক ব্যবহারের ভিত্তিতে";
+        return `<i>ℹ️ আনুমানিক, সঠিক নয়: ${basis}, স্ল্যাব রেট ধরে।</i>`;
+    }
+    const basis = days ? `based on ${days} days of use${skipped ? ` (${skipped} days with no use skipped)` : ""}` : "based on recent use";
+    return `<i>ℹ️ Estimate, not exact: ${basis}, priced at the slab rates.</i>`;
 }
 
 /** Whether the account should be treated as low: by runway if known, else by balance. */

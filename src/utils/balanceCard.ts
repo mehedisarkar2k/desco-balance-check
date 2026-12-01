@@ -2,7 +2,7 @@ import type { ReplyLanguage } from "../ai/language";
 import type { DescoResponse } from "../desco";
 import type { PendingCharges } from "../domain/recharge";
 import { descoTime, pendingCancelsAlert } from "../domain/pendingRecharge";
-import { BalanceReport, UsageSummary, isLowBalance, staleNote } from "./usage";
+import { BalanceReport, UsageSummary, forecastNote, isLowBalance, staleNote } from "./usage";
 import { escapeHtml } from "./html";
 
 export interface BalanceCardOptions {
@@ -72,7 +72,7 @@ export function formatBalanceMessage(
     }
     if (low) lines.push(bn ? "⚠️ ব্যালেন্স কম · শীঘ্রই রিচার্জ করুন।" : "⚠️ Low balance · recharge soon.");
     lines.push(balanceTimeFacts(data, facts, options.language, compact));
-    if (!pending && usage) lines.push(bn ? "দিন বাকি: সাম্প্রতিক ব্যবহার ও স্ল্যাব রেট থেকে অনুমান।" : "Days left: estimate from recent use and slab rates.");
+    if (usage) lines.push(forecastNote(options.language, usage));
     const stale = staleNote(data);
     if (stale) lines.push(stale);
     return lines.join("\n");

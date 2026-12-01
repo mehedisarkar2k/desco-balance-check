@@ -29,7 +29,7 @@ export function formatOverviewMessage(overview: Overview, language: ReplyLanguag
     if (usage) lines.push(t(`≈${Math.floor(usage.daysRemaining)} days left · around ${formatDayMonth(usage.runoutDate)}`, `≈${Math.floor(usage.daysRemaining)} দিন বাকি · প্রায় ${formatDayMonth(usage.runoutDate)}`));
     if (recharges === null) lines.push(t("Recharge history unavailable right now.", "রিচার্জের ইতিহাস এখন পাওয়া যাচ্ছে না।"));
     else lines.push("", t(`💳 Recharges (last ${requestedDays}d): ${recharges.length} · ${recharges.reduce((s, r) => s + r.totalAmount, 0).toFixed(0)} BDT total`, `💳 রিচার্জ (গত ${requestedDays} দিন): ${recharges.length}টি · মোট ${recharges.reduce((s, r) => s + r.totalAmount, 0).toFixed(0)} টাকা`));
-    if (usage) lines.push(`<blockquote expandable>${forecastNote(language)}</blockquote>`);
+    if (usage) lines.push(`<blockquote expandable>${forecastNote(language, usage)}</blockquote>`);
     if (overview.staleLine) lines.push(overview.staleLine);
     return lines.join("\n");
 }
