@@ -1,3 +1,5 @@
+import { needsDescoConsent } from "./services/ConsentService";
+import { consentMessage } from "./utils/privacyText";
 import * as cron from "node-cron";
 import { sendMessage } from "./bot";
 import { UserService } from "./services/UserService";
@@ -8,9 +10,9 @@ import { escapeHtml } from "./utils/html";
 import { hourInBillingZone, parseTimes } from "./utils/times";
 import {
     getBalanceReport,
-    isLowBalance,
 } from "./utils/usage";
-import { formatBalanceMessage, formatLowBalanceAlert } from "./utils/balanceCard";
+import { balanceActions } from "./utils/balanceActions";
+import { balanceIsLow, formatBalanceMessage, formatLowBalanceAlert } from "./utils/balanceCard";
 
 const threshold = Number(process.env.THRESHOLD) || 100;
 const DEFAULT_THRESHOLD_DAYS = 3;
@@ -28,9 +30,9 @@ const ALERT_HOURS = { from: 8, until: 22 };
  * Sends a message, recording users Telegram reports as unreachable so they
  * stop being polled. Returns false when the message did not go out.
  */
-async function sendTo(userId: number, text: string): Promise<boolean> {
+async function sendTo(userId: number, text: string, reply_markup?: ReturnType<typeof balanceActions>): Promise<boolean> {
     try {
-        await bot.telegram.sendMessage(userId, text, { parse_mode: "HTML" });
+        await bot.telegram.sendMessage(userId, text, { parse_mode: "HTML", reply_markup });
         return true;
     } catch (error: any) {
         const code = error?.response?.error_code;
@@ -47,13 +49,22 @@ async function sendTo(userId: number, text: string): Promise<boolean> {
 
 const scheduledTasks: Map<string, cron.ScheduledTask> = new Map();
 
-async function checkAndNotifyUser(user: IUser, isHourlyCheck = false) {
+export async function checkAndNotifyUser(user: IUser, isHourlyCheck = false) {
     const userId = user.telegramId;
 
     try {
         // Skip if user doesn't have account details
         if (!user.accountNo && !user.meterNo) {
             console.warn(`User ${userId} has no account details, skipping notification`);
+            return null;
+        }
+
+        if (needsDescoConsent(user)) {
+            if ((!isHourlyCheck || (hourInBillingZone() >= ALERT_HOURS.from && hourInBillingZone() < ALERT_HOURS.until)) &&
+                await UserService.claimConsentPrompt(userId)) {
+                const prompt = consentMessage(user.language ?? "en");
+                await bot.telegram.sendMessage(userId, prompt.text, prompt.extra);
+            }
             return null;
         }
 
@@ -75,9 +86,9 @@ async function checkAndNotifyUser(user: IUser, isHourlyCheck = false) {
         // ?? rather than ||: a threshold the user set to 0 is 0, not the default.
         const thresholdValue = user.threshold ?? threshold;
         const thresholdDays = user.thresholdDays ?? DEFAULT_THRESHOLD_DAYS;
-        const low = isLowBalance(data.balance, usage, thresholdValue, thresholdDays);
         const language = user.language ?? "en";
         const cardOptions = { language, thresholdTaka: thresholdValue, thresholdDays };
+        const low = balanceIsLow(data, usage, cardOptions, result.report);
 
         if (isHourlyCheck) {
             if (!low) {
@@ -101,7 +112,8 @@ async function checkAndNotifyUser(user: IUser, isHourlyCheck = false) {
 
             const sent = await sendTo(
                 userId,
-                formatLowBalanceAlert(data.balance, usage, { language, thresholdTaka: thresholdValue }, pending)
+                formatLowBalanceAlert(data, usage, cardOptions, pending, result.report),
+                balanceActions(userId, result.report, cardOptions)
             );
             if (!sent) {
                 // Not delivered, so give the claim back and let a later check retry.
@@ -111,14 +123,8 @@ async function checkAndNotifyUser(user: IUser, isHourlyCheck = false) {
         }
 
         const heading = language === "bn" ? "🔔 সময়মতো আপডেট" : "🔔 Scheduled Update";
-        const delivered = await sendTo(userId, formatBalanceMessage(data, usage, cardOptions, heading, pending));
-
-        if (delivered && low) {
-            await sendTo(
-                userId,
-                formatLowBalanceAlert(data.balance, usage, { language, thresholdTaka: thresholdValue }, pending)
-            );
-        }
+        await sendTo(userId, formatBalanceMessage(data, usage, cardOptions, heading, pending, result.report),
+            balanceActions(userId, result.report, cardOptions, heading));
 
         return data.balance;
     } catch (err: any) {

@@ -5,6 +5,9 @@ export interface IUser extends Document {
     username?: string;
     firstName?: string;
     lastName?: string;
+    descoConsentAt?: Date;
+    consentAskedAt?: Date;
+    dataDeletedAt?: Date;
     accountNo?: string;
     meterNo?: string;
     language?: "bn" | "en"; // The language the user writes in, so replies match
@@ -32,6 +35,9 @@ const UserSchema = new Schema<IUser>(
         username: String,
         firstName: String,
         lastName: String,
+        descoConsentAt: Date,
+        consentAskedAt: Date,
+        dataDeletedAt: Date,
         accountNo: String,
         meterNo: String,
         language: {

@@ -1,120 +1,94 @@
 import { Context } from "telegraf";
 import { UserService } from "../services/UserService";
 import { verifyDescoNumber } from "../desco";
-import { refreshSchedules } from "../scheduler";
 import { performBalanceCheck } from "../utils/balanceChecker";
 import { asciiDigits } from "../utils/times";
 import { userLanguage } from "../ai/language";
-import {
-    NumberKind,
-    askNumberText,
-    checkingNumberText,
-    notANumberText,
-    numberNotFoundText,
-    numberUpdatedText,
-    descoUnreachableText,
-    sendNumberText,
-    welcomeText,
-} from "../utils/onboardingText";
-import { userSessions } from "./commands";
+import { askNumberText, checkingNumberText, notANumberText, numberNotFoundText, descoUnreachableText } from "../utils/onboardingText";
+import { userSessions } from "./guidedSession";
 import { userIdOf } from "../services/SupportService";
+import { consentMessage } from "../utils/privacyText";
+import { button, showScreen } from "./menu";
+import { menuLabels, tr } from "../utils/menuText";
 
-/**
- * One number step, asked for three reasons: "setup_number" saves the user's
- * first number, "update_number" replaces the saved one, "one_off_number" only
- * checks a number without saving it.
- */
 export type NumberStep = "setup_number" | "update_number" | "one_off_number";
-
 export function isNumberStep(step: string): step is NumberStep {
-    return step === "setup_number" || step === "update_number" || step === "one_off_number";
+    return ["setup_number", "update_number", "one_off_number"].includes(step);
 }
 
-/** Asks for the number and records the step the answer will be read against. */
+/** Changing a number always requires a fresh consent tap, without clearing the old grant. */
+export async function beginNumberFlow(ctx: Context, step: NumberStep) {
+    const id = userIdOf(ctx);
+    if (!id) return;
+    const user = await UserService.getUser(id);
+    if (step === "one_off_number" && user?.descoConsentAt) { await startNumberStep(ctx, step); return; }
+    const previous = userSessions.get(id);
+    userSessions.set(id, { ...(previous?.numberStep === step ? previous : {}), step: "desco_consent", numberStep: step });
+    const prompt = consentMessage(userLanguage(user, ctx), true);
+    await showScreen(ctx, prompt.text, prompt.extra.reply_markup.inline_keyboard);
+}
+
 export async function startNumberStep(ctx: Context, step: NumberStep): Promise<void> {
-    const userId = userIdOf(ctx);
-    if (!userId) return;
-
-    const language = userLanguage(await UserService.getUser(userId), ctx);
-    const prompt = step === "setup_number" ? askNumberText(language) : sendNumberText(language);
-
-    await ctx.reply(prompt, { parse_mode: "HTML" });
-    userSessions.set(userId, { step });
+    const id = userIdOf(ctx);
+    if (!id) return;
+    const language = userLanguage(await UserService.getUser(id), ctx);
+    const l = menuLabels(language);
+    const previous = userSessions.get(id);
+    userSessions.set(id, { ...previous, step, numberStep: step, number: undefined, kind: undefined, verified: false, consented: previous?.consented });
+    // Telegram allows one reply_markup per message. Inline navigation and
+    // ForceReply therefore need separate messages.
+    await showScreen(ctx, askNumberText(language), [
+        [button(l.where, "number_help")], [button(l.back, "number_back"), button(l.cancel, "cancel")],
+    ]);
+    await ctx.reply(tr(language, "Account or meter number…", "অ্যাকাউন্ট বা মিটার নম্বর…"), {
+        reply_markup: { force_reply: true, selective: true, input_field_placeholder: tr(language, "Account or meter number…", "অ্যাকাউন্ট বা মিটার নম্বর…") },
+    });
 }
 
-function balanceParams(kind: NumberKind, number: string) {
-    return kind === "account" ? { accountNo: number } : { meterNo: number };
-}
-
-/** Reads the answer to a number step: verifies it with DESCO, then acts on it. */
 export async function handleNumberStep(ctx: Context, step: NumberStep, text: string): Promise<void> {
-    const userId = userIdOf(ctx);
-    if (!userId) return;
-
-    const user = await UserService.getUser(userId);
+    const id = userIdOf(ctx);
+    if (!id) return;
+    const user = await UserService.getUser(id);
     const language = userLanguage(user, ctx);
-
-    const number = asciiDigits(text).replace(/[\s-]/g, "");
-    if (!/^\d{6,14}$/.test(number)) {
-        await ctx.reply(notANumberText(language), { parse_mode: "HTML" });
+    const l = menuLabels(language);
+    const number = asciiDigits(text.trim());
+    if (!/^\d{8,14}$/.test(number)) {
+        await ctx.reply(notANumberText(language, number), { parse_mode: "HTML", reply_markup: { force_reply: true } });
         return;
     }
-
+    const previous = userSessions.get(id);
+    if (!user?.descoConsentAt || (step === "update_number" && !previous?.consented)) {
+        userSessions.set(id, { step: "desco_consent", number, numberStep: step });
+        const prompt = consentMessage(language, true);
+        await showScreen(ctx, prompt.text, prompt.extra.reply_markup.inline_keyboard);
+        return;
+    }
+    const draft = { ...previous, step, numberStep: step, number, kind: undefined, verified: false, consented: previous?.consented };
+    userSessions.set(id, draft);
     await ctx.reply(checkingNumberText(language));
-
-    // Meter numbers have 12 digits, so a 12-digit input is tried as a meter
-    // first; any other length fits an account better.
-    const kinds: NumberKind[] = number.length === 12 ? ["meter", "account"] : ["account", "meter"];
-
-    let found: NumberKind | null = null;
-    for (const kind of kinds) {
-        const outcome = await verifyDescoNumber(balanceParams(kind, number));
-        if (outcome === "found") {
-            found = kind;
-            break;
-        }
-        if (outcome === "unreachable") {
-            await ctx.reply(descoUnreachableText(language));
-            return;
-        }
-    }
-
-    if (!found) {
-        await ctx.reply(numberNotFoundText(language, number), { parse_mode: "HTML" });
-        // Re-set so the step's expiry clock starts over.
-        userSessions.set(userId, { step });
+    const kind = number.length === 8 ? "account" : "meter";
+    let outcome;
+    try { outcome = await verifyDescoNumber(kind === "account" ? { accountNo: number } : { meterNo: number }); }
+    catch { outcome = "unreachable"; }
+    // Cancel or a newer input wins over a delayed verification response.
+    if (userSessions.get(id) !== draft) return;
+    if (outcome !== "found") {
+        await showScreen(ctx, outcome === "unreachable" ? descoUnreachableText(language) : numberNotFoundText(language, number), [
+            ...(outcome === "unreachable" ? [[button(tr(language, "Retry same number", "একই নম্বর আবার যাচাই করুন"), "number_retry")]] : []),
+            [button(l.another, "number_again")], [button(l.where, "number_help"), button(l.cancel, "cancel")],
+        ]);
         return;
     }
-
-    if (step === "setup_number") {
-        await UserService.setDescoNumber(userId, found, number);
-        await UserService.enableDefaultAlerts(userId);
-        await refreshSchedules();
-        userSessions.delete(userId);
-
-        await performBalanceCheck(ctx, balanceParams(found, number));
-        await ctx.reply(
-            welcomeText(language, {
-                kind: found,
-                number,
-                time: "09:00",
-                thresholdTaka: user?.threshold ?? 100,
-                thresholdDays: user?.thresholdDays ?? 3,
-            }),
-            { parse_mode: "HTML" }
-        );
+    if (step === "one_off_number") {
+        userSessions.delete(id);
+        await performBalanceCheck(ctx, kind === "account" ? { accountNo: number } : { meterNo: number });
         return;
     }
-
-    if (step === "update_number") {
-        await UserService.setDescoNumber(userId, found, number);
-        userSessions.delete(userId);
-
-        await ctx.reply(numberUpdatedText(language), { parse_mode: "HTML" });
-        await performBalanceCheck(ctx, balanceParams(found, number));
-        return;
-    }
-
-    userSessions.delete(userId);
-    await performBalanceCheck(ctx, balanceParams(found, number));
+    userSessions.set(id, { ...draft, step: "number_found", kind, verified: true });
+    await showScreen(ctx, tr(language,
+        `<b>✓ ${kind === "account" ? "Account" : "Meter"} found</b>\n<code>${number}</code>\nVerified with DESCO.` + (step === "update_number" ? "\nReplace your saved number? Your reminders and alert stay the same." : ""),
+        `<b>✓ ${kind === "account" ? "অ্যাকাউন্ট" : "মিটার"} পাওয়া গেছে</b>\n<code>${number}</code>\nDESCO-তে যাচাই হয়েছে।` + (step === "update_number" ? "\nআগের নম্বর বদলাবেন? রিমাইন্ডার ও সতর্কতা একই থাকবে।" : "")), [
+        [button(step === "update_number" ? l.confirm : l.next, "number_accept")],
+        [button(l.another, "number_again"), button(l.cancel, "cancel")],
+    ]);
 }

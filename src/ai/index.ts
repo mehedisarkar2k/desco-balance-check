@@ -1,3 +1,4 @@
+import { balanceKeyboardForText } from "../utils/balanceActions";
 import { Context } from "telegraf";
 import { UserService } from "../services/UserService";
 import { ADMIN_CHAT_ID } from "../bot";
@@ -18,13 +19,14 @@ export { isAiConfigured, resetSession };
  * calls behind it -- over a formatting fault is the worse outcome.
  */
 async function replySafely(ctx: Context, text: string) {
+    const reply_markup = balanceKeyboardForText(userIdOf(ctx) ?? 0, text);
     try {
-        await ctx.reply(sanitizeTelegramHtml(text), { parse_mode: "HTML" });
+        await ctx.reply(sanitizeTelegramHtml(text), { parse_mode: "HTML", reply_markup });
     } catch (error: any) {
         if (!/parse entities|can't parse/i.test(error?.message ?? "")) throw error;
 
         console.warn("Telegram rejected sanitized HTML, retrying as plain text:", error.message);
-        await ctx.reply(stripTelegramHtml(text));
+        await ctx.reply(stripTelegramHtml(text), { reply_markup });
     }
 }
 

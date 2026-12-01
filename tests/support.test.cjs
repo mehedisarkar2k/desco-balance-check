@@ -36,7 +36,7 @@ function seedChat() {
 beforeEach(() => {
     resetSession(customerId); resetSession(ADMIN_CHAT_ID);
     tickets = new Map(); sent = [];
-    customer = { telegramId: customerId, firstName: 'Taqi <script>', accountNo: 'fixture-account', notificationTimes: ['09:00'], threshold: 100, thresholdDays: 3 };
+    customer = { descoConsentAt: new Date(), telegramId: customerId, firstName: 'Taqi <script>', accountNo: 'fixture-account', notificationTimes: ['09:00'], threshold: 100, thresholdDays: 3 };
     mock.method(UserService, 'getUser', async (id) => id === customerId ? customer : null);
     mock.method(bot.telegram, 'sendMessage', async (...args) => { sent.push(args); return {}; });
     mock.method(User, 'exists', async () => false);

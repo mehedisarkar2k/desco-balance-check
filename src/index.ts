@@ -1,6 +1,8 @@
+import { handleDelete } from "./handlers/privacy";
 import { bot, sendMessage } from "./bot";
 import { startScheduler } from "./scheduler";
 import { connectDatabase } from "./database";
+import { sweepLinkedAccounts } from "./desco/slots";
 import { startHealthCheckServer } from "./health";
 import { startKeepAlive } from "./keepalive";
 import { autoRegisterMiddleware } from "./middleware/autoRegister";
@@ -58,6 +60,7 @@ bot.command("recharges", handleRecharges);
 bot.command("subscribe", handleSubscribe);
 bot.command("support", handleSupport);
 bot.command("leave", handleLeave);
+bot.command("delete", handleDelete);
 // Admin only, and left out of the command menu.
 bot.command("actas", handleActAs);
 bot.command("done", handleDone);
@@ -129,6 +132,12 @@ async function authenticateWithRetry(attempts = 5) {
         }
 
         await sendMessage("<i>Bot started successfully in " + environment + " mode.</i>");
+
+        // A restart can leave accounts linked to the bot's portal profile.
+        sweepLinkedAccounts()
+            .then((count) => count > 0 && console.log(`Unlinked ${count} leftover DESCO account(s)`))
+            .catch((error) => console.error("Could not sweep linked DESCO accounts:", (error as Error).message));
+
         await startScheduler();
 
         // Offers this version's release notes to the admin for approval; it

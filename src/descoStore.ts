@@ -23,7 +23,7 @@ export function fetchedAtOf(value: unknown): Date | undefined {
     return value && typeof value === "object" ? fetchedMarks.get(value as object) : undefined;
 }
 
-function markFetched<T extends object>(value: T, at: Date): T {
+export function markFetched<T extends object>(value: T, at: Date): T {
     fetchedMarks.set(value, at);
     return value;
 }

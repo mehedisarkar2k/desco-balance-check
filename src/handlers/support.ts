@@ -1,3 +1,4 @@
+import { handleDelete } from "./privacy";
 import { Context, Markup } from "telegraf";
 import { UserService } from "../services/UserService";
 import {
@@ -109,28 +110,7 @@ export async function handleDone(ctx: Context) {
     await ctx.reply(`✅ Stopped acting for ID ${current.userId}. You're back on your own account.`);
 }
 
-export async function handleLeave(ctx: Context) {
-    const userId = userIdOf(ctx);
-    if (!userId) return;
-
-    const forSomeoneElse = userId !== ctx.from?.id;
-    const user = await UserService.getUser(userId);
-    const question = forSomeoneElse && user
-        ? `Remove ${describeUser(user)} from the bot? Their saved details and settings are deleted, ` +
-          "and they get no more messages. They'll be told."
-        : "Leave this bot? Your saved DESCO details and settings are deleted, and you get no more " +
-          "messages. You can come back any time with /start.";
-
-    // The id travels with the button: pressed after acting has ended, the
-    // button must not fall back to the admin's own account.
-    await ctx.reply(question, {
-        parse_mode: "HTML",
-        ...Markup.inlineKeyboard([
-            [Markup.button.callback("🗑 Yes, remove", `${LEAVE_CONFIRM_PREFIX}${userId}`)],
-            [Markup.button.callback("❌ Cancel", "cancel")],
-        ]),
-    });
-}
+export { handleDelete as handleLeave } from "./privacy";
 
 /** Deletes a user and everything the bot keeps for them. */
 async function removeUser(userId: number): Promise<void> {
@@ -149,27 +129,9 @@ async function removeUser(userId: number): Promise<void> {
     await refreshSchedules();
 }
 
-export async function handleLeaveConfirm(ctx: Context, data: string) {
-    const userId = userIdOf(ctx);
-    const confirmedFor = Number(data.slice(LEAVE_CONFIRM_PREFIX.length));
-    if (!userId || confirmedFor !== userId) {
-        await ctx.reply("This button is out of date. Send /leave again.");
-        return;
-    }
-
-    const forSomeoneElse = userId !== ctx.from?.id;
-    await removeUser(userId);
-
-    if (forSomeoneElse) {
-        await stopActing("removed");
-        await ctx.reply(`✅ Removed ID ${userId}. They've been told. You're back on your own account.`);
-        return;
-    }
-
-    await ctx.reply(
-        "👋 You've left the bot. Your saved details are deleted and you won't get any more messages.\n\n" +
-        "Send /start any time to come back."
-    );
+/** Old leave buttons open the unified deletion choice; they never delete directly. */
+export async function handleLeaveConfirm(ctx: Context, _data: string) {
+    await handleDelete(ctx);
 }
 
 /** The admin's confirm button from asking the chat to remove someone. */

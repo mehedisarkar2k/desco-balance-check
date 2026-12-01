@@ -1,7 +1,10 @@
+import { ensureContextConsent } from "../services/ConsentService";
 import { Context } from "telegraf";
 import { sendMessage, ADMIN_CHAT_ID } from "../bot";
 import { escapeHtml } from "./html";
 import { getBalanceReport } from "./usage";
+import { balanceActions } from "./balanceActions";
+import { showScreen } from "../handlers/menu";
 import { formatBalanceMessage } from "./balanceCard";
 import { UserService } from "../services/UserService";
 import { userIdOf } from "../services/SupportService";
@@ -17,6 +20,7 @@ export async function performBalanceCheck(
     ctx: Context,
     params: { accountNo?: string; meterNo?: string }
 ) {
+    if (!(await ensureContextConsent(ctx))) return;
     if (!params.accountNo && !params.meterNo) {
         await ctx.reply("❌ Please provide either Account Number or Meter Number.");
         return;
@@ -33,14 +37,13 @@ export async function performBalanceCheck(
         const user = userId ? await UserService.getUser(userId) : null;
         const language = userLanguage(user, ctx);
         const heading = language === "bn" ? "✅ DESCO ব্যালেন্স" : "✅ DESCO Balance";
-        await ctx.reply(
-            formatBalanceMessage(data, usage, {
-                language,
-                thresholdTaka: user?.threshold ?? 100,
-                thresholdDays: user?.thresholdDays ?? 3,
-            }, heading, pending),
-            { parse_mode: "HTML" }
-        );
+        const options = {
+            language,
+            thresholdTaka: user?.threshold ?? 100,
+            thresholdDays: user?.thresholdDays ?? 3,
+        };
+        await showScreen(ctx, formatBalanceMessage(data, usage, options, heading, pending, result.report),
+            balanceActions(userId!, result.report, options, heading).inline_keyboard);
         return;
     }
 
@@ -52,6 +55,7 @@ export async function performOverview(
     params: { accountNo?: string; meterNo?: string },
     days: number
 ) {
+    if (!(await ensureContextConsent(ctx))) return;
     if (!params.accountNo && !params.meterNo) {
         await ctx.reply("❌ Please provide either Account Number or Meter Number.");
         return;
@@ -75,6 +79,7 @@ export async function performRechargeHistory(
     params: { accountNo?: string; meterNo?: string },
     days: number
 ) {
+    if (!(await ensureContextConsent(ctx))) return;
     if (!params.accountNo && !params.meterNo) {
         await ctx.reply("❌ Please provide either Account Number or Meter Number.");
         return;

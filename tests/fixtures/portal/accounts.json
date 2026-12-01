@@ -1,0 +1,17 @@
+{
+ "accounts": [
+  {
+   "accountId": 15751,
+   "sourceSystem": "UNIFIED",
+   "accountNo": "12345678",
+   "meterNo": "000000000001",
+   "status": "ACTIVE",
+   "linkStatus": "ACTIVE"
+  }
+ ],
+ "linkedAccountCount": 1,
+ "linkedAccountLimit": 20,
+ "remainingAccountSlots": 19,
+ "canAddAccount": true,
+ "isAboveCurrentLimit": false
+}

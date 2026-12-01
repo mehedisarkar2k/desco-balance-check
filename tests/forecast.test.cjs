@@ -6,12 +6,14 @@ const originalBalanceReport = usage.getBalanceReport;
 const desco = require('../dist/desco');
 const dates = require('../dist/utils/dates');
 const { getSession, resetSession, expandDisplays } = require('../dist/ai/session');
+const { UserService } = require('../dist/services/UserService');
 const { executeTool, declarationsForRole } = require('../dist/ai/tools');
 const { parseUsageOptions, resolveUsageScenario } = require('../dist/domain/usageScenario');
 const { getClient, askGemini } = require('../dist/ai/gemini');
 
 let ctx;
 beforeEach(() => {
+    mock.method(UserService, 'getUser', async () => ({ telegramId: 42, accountNo: 'fixture', descoConsentAt: new Date() }));
     resetSession(42);
     ctx = { userId: 42, role: 'user', accountNo: 'fixture', language: 'en', session: getSession(42).session };
     mock.method(dates, 'todayInBillingZone', () => '2026-10-04');

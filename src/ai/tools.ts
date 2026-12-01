@@ -1,3 +1,4 @@
+import { needsDescoConsent } from "../services/ConsentService";
 import { Type } from "@google/genai";
 import type { FunctionDeclaration } from "@google/genai";
 import { UserService } from "../services/UserService";
@@ -24,6 +25,7 @@ import {
     DailyDelta,
     getBalanceReport,
 } from "../utils/usage";
+import { balanceActions } from "../utils/balanceActions";
 import { formatBalanceMessage } from "../utils/balanceCard";
 import { dailyTableHtml, getDailyUsage, getRecharges } from "../utils/overview";
 import { Session, activeSessionCount, registerDisplay } from "./session";
@@ -449,10 +451,14 @@ const TOOLS: Record<string, Tool> = {
                 return { error: result.error ?? "Could not reach DESCO" };
             }
 
+            const user = await UserService.getUser(ctx.userId);
+            balanceActions(ctx.userId, result.report, { language: ctx.language,
+                thresholdTaka: user?.threshold ?? 100, thresholdDays: user?.thresholdDays ?? 3 },
+                ctx.language === "bn" ? "🔔 ব্যালেন্স আপডেট" : "🔔 Balance Update");
+
             // The exact message the scheduled reminder sends, so asking for it
             // in chat gets the same thing rather than the model's paraphrase.
             const { data, usage, pending } = result.report;
-            const user = await UserService.getUser(ctx.userId);
             return withFreshness({
                 displayMessage: registerDisplay(ctx.session, formatBalanceMessage(
                     data,
@@ -463,7 +469,7 @@ const TOOLS: Record<string, Tool> = {
                         thresholdDays: user?.thresholdDays ?? 3,
                     },
                     ctx.language === "bn" ? "🔔 ব্যালেন্স আপডেট" : "🔔 Balance Update",
-                    pending
+                    pending, result.report
                 )),
                 balanceBDT: data.balance,
                 balanceDate: data.readingTime,
@@ -1084,7 +1090,7 @@ const TOOLS: Record<string, Tool> = {
         declaration: {
             name: "get_account_info",
             description:
-                "The registered DESCO account details: customer name, address, tariff category, " +
+                "The registered DESCO meter details: tariff category, " +
                 "sanctioned load, feeder and meter model.",
         },
         handler: async (_args, ctx) => {
@@ -1477,6 +1483,8 @@ export async function executeTool(
     }
 
     try {
+        const user = await UserService.getUser(ctx.userId);
+        if ((ctx.accountNo || ctx.meterNo) && (!user || needsDescoConsent(user))) return { error: "DESCO consent is required. Ask the user to press Continue on the consent message." };
         return await tool.handler(args ?? {}, ctx);
     } catch (error: any) {
         console.error(`Tool "${name}" failed:`, error.message);

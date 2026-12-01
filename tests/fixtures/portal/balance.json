@@ -1,0 +1,26 @@
+{
+ "accountNo": "12345678",
+ "meterNo": "000000000001",
+ "balance": 275.89,
+ "meterType": "UNIFIED",
+ "currency": "BDT",
+ "balanceSnapshotAt": "2026-12-01T00:00+06:00",
+ "timestampSource": "DERIVED_DAILY_SNAPSHOT",
+ "timestampAvailable": true,
+ "stale": false,
+ "consumerMessages": [
+  {
+   "key": "balance.daily-snapshot",
+   "version": 0,
+   "placement": "INLINE_INFORMATION",
+   "severity": "INFORMATION",
+   "title": "Balance update information",
+   "body": "This is a daily balance snapshot, not a real-time balance. A recharge or token applied to the meter after the daily balance was recorded will normally be reflected in the next available daily balance update.\n\nA successful recharge may appear in Recharge history before it is included in the displayed balance.",
+   "banglaTitle": "ব্যালেন্স হালনাগাদ সম্পর্কিত তথ্য",
+   "banglaBody": "এটি রিয়েল-টাইম ব্যালেন্স নয়; এটি একটি দৈনিক ব্যালেন্স স্ন্যাপশট। দৈনিক ব্যালেন্স রেকর্ড হওয়ার পরে রিচার্জ করলে বা মিটারে টোকেন প্রয়োগ করলে, তা সাধারণত পরবর্তী উপলভ্য দৈনিক ব্যালেন্স আপডেটে দেখা যাবে।\n\nসফল রিচার্জটি প্রদর্শিত ব্যালেন্সে যুক্ত হওয়ার আগেই Recharge history-তে দেখা যেতে পারে।",
+   "meterType": "UNIFIED"
+  }
+ ],
+ "currentMonthConsumedTaka": 23.5667,
+ "readingTime": "2026-12-01"
+}

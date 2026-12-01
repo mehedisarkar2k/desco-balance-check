@@ -41,3 +41,8 @@ export async function recoverLegacyTickets() {
         },
     })));
 }
+
+/** Removes the user's stored support conversation and ticket. */
+export async function deleteTicketsFor(telegramId: number): Promise<void> {
+    await SupportTicket.deleteMany({ telegramId });
+}

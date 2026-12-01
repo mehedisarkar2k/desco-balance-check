@@ -1,0 +1,14 @@
+{
+ "accountId": 15751,
+ "accountNo": "12345678",
+ "meterNo": "000000000001",
+ "customerName": "Test Customer",
+ "installationAddress": "House 1, Road 1, Dhaka",
+ "feederName": "Ahmed Nagar",
+ "sdName": "Kallyanpur",
+ "phaseType": "1P",
+ "sanctionLoad": "4",
+ "tariffSolution": "Tariff : LT-A",
+ "meterModel": "DS12S01",
+ "installationDate": "2025-06-02"
+}

@@ -1,76 +1,39 @@
+import { userLanguage } from "../ai/language";
 import { Context } from "telegraf";
 import { UserService } from "../services/UserService";
 import { Markup } from "telegraf";
 import { formatCommandList } from "../botCommands";
-import { escapeHtml } from "../utils/html";
 import { userIdOf } from "../services/SupportService";
 import { startNumberStep } from "./onboarding";
 import { pauseSupportConversation } from "./supportConversation";
 
-interface GuidedStep {
-    step: string;
-}
-
-/** How long a half-finished guided step waits for its answer. */
-const GUIDED_STEP_TTL_MS = 10 * 60 * 1000;
-
-/**
- * Guided steps that lapse. They used to live forever: a user who abandoned
- * "enter days" had every later message answered with "please enter a number",
- * and chat could not be reached again until the process restarted.
- */
-class ExpiringSteps extends Map<number, GuidedStep> {
-    private touched = new Map<number, number>();
-
-    set(userId: number, step: GuidedStep): this {
-        this.touched?.set(userId, Date.now());
-        return super.set(userId, step);
-    }
-
-    get(userId: number): GuidedStep | undefined {
-        const at = this.touched.get(userId);
-        if (at !== undefined && Date.now() - at > GUIDED_STEP_TTL_MS) {
-            this.delete(userId);
-            return undefined;
-        }
-        return super.get(userId);
-    }
-
-    delete(userId: number): boolean {
-        this.touched?.delete(userId);
-        return super.delete(userId);
-    }
-}
-
-export const userSessions = new ExpiringSteps();
+export { userSessions } from "./guidedSession";
+import { userSessions } from "./guidedSession";
+import { showHome } from "./menu";
+import { takePendingConsent } from "../services/ConsentService";
+import { showSettings } from "./settings";
+import { showWelcome } from "./setup";
+import { tr } from "../utils/menuText";
 
 export async function handleCancel(ctx: Context) {
     const userId = userIdOf(ctx);
     if (!userId) return;
     await pauseSupportConversation(ctx);
 
-    // Any command already clears a pending step (see index.ts); this is the
-    // explicit way out that the error messages point to.
-    await ctx.reply("❌ Cancelled. Ask me anything, or use /help to see the commands.");
+    userSessions.delete(userId);
+    takePendingConsent(userId);
+    await UserService.dismissConsentPrompt(ctx.from?.id ?? userId);
+    await showHome(ctx, tr(userLanguage(await UserService.getUser(userId), ctx), "Cancelled. Step closed.", "বাতিল হয়েছে। ধাপ বন্ধ করা হয়েছে।"));
 }
 
 export async function handleStart(ctx: Context) {
-    const userId = userIdOf(ctx);
-    if (!userId) return;
-
-    const user = await UserService.getUser(userId);
-
-    if (!user || (!user.accountNo && !user.meterNo)) {
-        // New user or user without account details
-        await startNumberStep(ctx, "setup_number");
-    } else {
-        // Existing user
-        await ctx.reply(
-            "👋 Welcome back to DESCO Balance Check Bot! 🔋\n\n" +
-            "Available commands:\n" +
-            formatCommandList(["start"])
-        );
-    }
+    const id = userIdOf(ctx);
+    if (!id) return;
+    userSessions.delete(id);
+    takePendingConsent(id);
+    const user = await UserService.getUser(id);
+    if (!user || (!user.accountNo && !user.meterNo)) await showWelcome(ctx);
+    else await showHome(ctx);
 }
 
 export async function handleHelp(ctx: Context) {
@@ -88,80 +51,15 @@ You can also type a question instead of using a command — for example
 <b>About Subscriptions:</b>
 When subscribed, you'll receive automatic balance notifications at your chosen times. You can also set a low balance threshold for alerts.
 
-Need help? Use /support and describe the issue here. AI will try to help, then pass it to the admin if needed. To stop using the bot, use /leave.
+Need help? Use /support and describe the issue here. AI will try to help, then pass it to the admin if needed. To stop using the bot, use /delete.
 `;
     await ctx.reply(helpText, { parse_mode: "HTML" });
 }
 
-export async function handleMe(ctx: Context) {
-    const userId = userIdOf(ctx);
-    if (!userId) return;
-
-    const user = await UserService.getUser(userId);
-    if (!user) {
-        await ctx.reply("❌ User not found. Please use /start to set up your account.");
-        return;
-    }
-
-    const subscriptionStatus = user.isSubscribed ? "✅ Active" : "❌ Inactive";
-    const notificationTimes = user.notificationTimes.length > 0
-        ? user.notificationTimes.join(", ")
-        : "Not set";
-    const hourlyStatus = user.hourlyNotificationEnabled ? "✅ Enabled" : "❌ Disabled";
-
-    // Phrased as conditions rather than values: "3 days" on its own reads like
-    // a live reading of what is left, when it is the point an alert fires.
-    const alertConditions = [`  • Balance drops to <b>${user.threshold} BDT</b>`];
-    if (user.thresholdDays && user.thresholdDays > 0) {
-        alertConditions.push(
-            `  • or about <b>${user.thresholdDays} day(s)</b> of power remain`
-        );
-    }
-
-    const infoText = `
-👤 <b>Your Account Information</b>
-
-<b>Name:</b> ${escapeHtml(user.firstName || "N/A")} ${escapeHtml(user.lastName || "")}
-<b>Username:</b> @${escapeHtml(user.username || "N/A")}
-<b>Telegram ID:</b> <code>${user.telegramId}</code>
-
-📊 <b>DESCO Details:</b>
-<b>Account No:</b> <code>${escapeHtml(user.accountNo || "Not set")}</code>
-<b>Meter No:</b> <code>${escapeHtml(user.meterNo || "Not set")}</code>
-
-🔔 <b>Subscription:</b> ${subscriptionStatus}
-<b>Notification Times:</b> ${notificationTimes}
-
-⚠️ <b>Warn me when${alertConditions.length > 1 ? " either" : ""}:</b>
-${alertConditions.join("\n")}
-
-<b>Keep checking while low:</b> ${hourlyStatus}
-
-<i>Use /balance to see how many days you actually have left</i>
-<i>Use /update to modify your details</i>
-`;
-    await ctx.reply(infoText, { parse_mode: "HTML" });
-}
-
-export async function handleUpdate(ctx: Context) {
-    const userId = userIdOf(ctx);
-    if (!userId) return;
-
-    await ctx.reply(
-        "What would you like to update?",
-        Markup.inlineKeyboard([
-            [Markup.button.callback("📝 Account/Meter Number", "update_account")],
-            [Markup.button.callback("⚙️ Notification Times", "update_times")],
-            [Markup.button.callback("⚠️ Low Balance Threshold (BDT)", "update_threshold")],
-            [Markup.button.callback("⏳ Days-Left Warning", "update_threshold_days")],
-            [Markup.button.callback("🔔 Low Balance Alerts", "update_hourly")],
-            [Markup.button.callback("❌ Cancel", "cancel")]
-        ])
-    );
-}
+export async function handleMe(ctx: Context) { await showSettings(ctx); }
+export async function handleUpdate(ctx: Context) { await showSettings(ctx); }
 
 export async function handleBalance(ctx: Context) {
-    const username = ctx.from?.username;
     const userId = userIdOf(ctx);
 
     if (!userId) {

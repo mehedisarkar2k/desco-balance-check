@@ -3,9 +3,7 @@ import type { ReplyLanguage } from "../ai/language";
 import type { NumberKind } from "../utils/onboardingText";
 
 export class UserService {
-    /**
-     * Find or create a user
-     */
+    /** Find or create a user. */
     static async findOrCreate(telegramId: number, userData?: {
         username?: string;
         firstName?: string;
@@ -25,18 +23,15 @@ export class UserService {
             // Writing to the bot means they are reachable again, so reminders
             // and announcements resume. blockedAt was never cleared before.
             if (user.blockedAt) user.set("blockedAt", undefined);
-            user.username = userData.username || user.username;
+            if (!user.dataDeletedAt) user.username = userData.username || user.username;
             user.firstName = userData.firstName || user.firstName;
-            user.lastName = userData.lastName || user.lastName;
+            if (!user.dataDeletedAt) user.lastName = userData.lastName || user.lastName;
             await user.save();
         }
 
         return user;
     }
 
-    /**
-     * Get user by telegram ID
-     */
     static async getUser(telegramId: number): Promise<IUser | null> {
         return await User.findOne({ telegramId });
     }
@@ -67,6 +62,8 @@ export class UserService {
                 isSubscribed: true,
                 notificationTimes: ["09:00"],
                 hourlyNotificationEnabled: true,
+                threshold: 100,
+                thresholdDays: 3,
             },
             { new: true }
         );
@@ -112,9 +109,7 @@ export class UserService {
         );
     }
 
-    /**
-     * Update threshold
-     */
+    /** Update threshold. */
     static async updateThreshold(
         telegramId: number,
         threshold: number
@@ -192,9 +187,7 @@ export class UserService {
         );
     }
 
-    /**
-     * Get all subscribed users
-     */
+    /** Get all subscribed users. */
     static async getSubscribedUsers(): Promise<IUser[]> {
         return await User.find({ isSubscribed: true, blockedAt: { $exists: false } });
     }
@@ -223,9 +216,32 @@ export class UserService {
         });
     }
 
-    /**
-     * Delete user
-     */
+    static async acceptDescoConsent(telegramId: number): Promise<void> {
+        await User.updateOne({ telegramId }, { descoConsentAt: new Date(), $unset: { consentAskedAt: "", dataDeletedAt: "" } });
+    }
+
+    static async dismissConsentPrompt(telegramId: number): Promise<void> {
+        await User.updateOne({ telegramId }, { $unset: { consentAskedAt: "" } });
+    }
+
+    static async claimConsentPrompt(telegramId: number): Promise<boolean> {
+        const result = await User.updateOne(
+            { telegramId, descoConsentAt: { $exists: false }, consentAskedAt: { $exists: false } },
+            { consentAskedAt: new Date() }
+        );
+        return result.modifiedCount === 1;
+    }
+
+    /** Keep contact identity for service updates; remove all account settings. */
+    static async clearPersonalData(telegramId: number): Promise<void> {
+        const fields = ["accountNo", "meterNo", "descoConsentAt", "consentAskedAt", "threshold", "thresholdDays",
+            "lastLowAlertReadingDate", "supportCode", "supportCodeExpiresAt", "language", "username", "lastName", "blockedAt"];
+        await User.updateOne({ telegramId }, {
+            $unset: Object.fromEntries(fields.map(field => [field, ""])),
+            $set: { isSubscribed: false, hourlyNotificationEnabled: false, notificationTimes: [], dataDeletedAt: new Date() },
+        });
+    }
+
     static async deleteUser(telegramId: number): Promise<boolean> {
         const result = await User.deleteOne({ telegramId });
         return result.deletedCount > 0;

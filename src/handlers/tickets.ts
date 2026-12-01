@@ -1,3 +1,4 @@
+import { needsDescoConsent } from "../services/ConsentService";
 import { Context, Markup } from "telegraf";
 import { ADMIN_CHAT_ID } from "../bot";
 import { SupportTicket } from "../models/SupportTicket";
@@ -114,11 +115,12 @@ export async function handleTicketCallback(ctx: Context, data: string) {
     const ticket = await SupportTicket.exists({ telegramId: id });
     const user = ticket ? await UserService.getUser(id) : null;
     if (!user || (!user.accountNo && !user.meterNo)) { await ctx.reply("No saved DESCO account for this ticket."); return; }
+    if (needsDescoConsent(user)) { await ctx.reply("This user must consent before their DESCO account can be read."); return; }
     const result = await getBalanceReport({ accountNo: user.accountNo, meterNo: user.meterNo });
     if (!result.success || !result.report) { await ctx.reply("Could not load this ticket's balance. Try again shortly."); return; }
     const { data: balance, usage, pending } = result.report;
     await ctx.reply(`Read-only balance for ID ${id}:`);
     await ctx.reply(formatBalanceMessage(balance, usage, {
         language: "en", thresholdTaka: user.threshold ?? 100, thresholdDays: user.thresholdDays ?? 3,
-    }, undefined, pending), { parse_mode: "HTML" });
+    }, undefined, pending, result.report), { parse_mode: "HTML" });
 }

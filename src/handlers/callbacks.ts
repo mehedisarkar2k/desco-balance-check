@@ -1,3 +1,14 @@
+import { handleSetupCallback, showWelcome } from "./setup";
+import { handleSettingsCallback, showSettings } from "./settings";
+import { balanceAction } from "../utils/balanceActions";
+import { showHome } from "./menu";
+import { handleHelp, handleUsage, handleRecharges } from "./commands";
+import { handleAiMessage } from "../ai";
+import { userLanguage } from "../ai/language";
+import { tr } from "../utils/menuText";
+import { takePendingConsent } from "../services/ConsentService";
+import { handlePrivacyCallback } from "./privacy";
+import { ensureContextConsent } from "../services/ConsentService";
 import { Context } from "telegraf";
 import { UserService } from "../services/UserService";
 import { userSessions } from "./commands";
@@ -20,12 +31,43 @@ import { handleTicketCallback, TICKET_VIEW_PREFIX, TICKET_BALANCE_PREFIX, TICKET
 import { handleSupportFeedback, handleSupportReplyButton, SUPPORT_FEEDBACK_PREFIX, SUPPORT_REPLY_PREFIX } from "./supportConversation";
 
 export async function handleCallbackQuery(ctx: Context) {
+    await dispatchCallback(ctx, true);
+}
+
+async function dispatchCallback(ctx: Context, answer: boolean) {
     const data = ctx.callbackQuery && "data" in ctx.callbackQuery ? ctx.callbackQuery.data : null;
     const userId = userIdOf(ctx);
 
     if (!userId || !data) return;
 
-    await ctx.answerCbQuery();
+    if (answer) await ctx.answerCbQuery();
+
+    if (await handlePrivacyCallback(ctx, data)) return;
+    if (await handleSetupCallback(ctx, data)) return;
+    if (await handleSettingsCallback(ctx, data)) return;
+    if (data === "return_setup") { await showWelcome(ctx); return; }
+    if (data === "home") { userSessions.delete(userId); takePendingConsent(userId); await showHome(ctx); return; }
+    if (data === "home_help") { await handleHelp(ctx); return; }
+    if (data !== "cancel" && !(await ensureContextConsent(ctx, () => dispatchCallback(ctx, false)))) return;
+    if (data.startsWith("balance_details:") || data.startsWith("balance_back:")) {
+        const screen = balanceAction(userId, data);
+        if (screen) await ctx.editMessageText(screen.text, { parse_mode: "HTML", reply_markup: screen.reply_markup });
+        else await ctx.reply("This saved card has expired. Check your balance again.");
+        return;
+    }
+    if (data === "home_balance") {
+        const user = await UserService.getUser(userId);
+        if (user?.accountNo || user?.meterNo) await performBalanceCheck(ctx, { accountNo: user.accountNo, meterNo: user.meterNo });
+        else await showWelcome(ctx);
+        return;
+    }
+    if (data === "home_usage") { await handleUsage(ctx); return; }
+    if (data === "home_recharges") { await handleRecharges(ctx); return; }
+    if (data === "home_plan") {
+        const language = userLanguage(await UserService.getUser(userId), ctx);
+        await handleAiMessage(ctx, tr(language, "How much should I recharge to last until the end of the month?", "মাসের শেষ পর্যন্ত চালাতে কত রিচার্জ লাগবে?"));
+        return;
+    }
 
     if (data.startsWith(SUPPORT_FEEDBACK_PREFIX)) { await handleSupportFeedback(ctx, data); return; }
     if (data.startsWith(SUPPORT_REPLY_PREFIX)) { await handleSupportReplyButton(ctx, data); return; }
@@ -73,8 +115,15 @@ export async function handleCallbackQuery(ctx: Context) {
     }
 
     if (data === "cancel") {
+        const draft = userSessions.get(userId);
         userSessions.delete(userId);
-        await ctx.reply("❌ Operation cancelled.");
+        if (ctx.from) userSessions.delete(ctx.from.id);
+        takePendingConsent(ctx.from?.id ?? userId);
+        await UserService.dismissConsentPrompt(ctx.from?.id ?? userId);
+        const language = userLanguage(await UserService.getUser(userId), ctx);
+        const message = tr(language, "Cancelled. Step closed.", "বাতিল হয়েছে। ধাপ বন্ধ করা হয়েছে।");
+        if (!draft?.setup && (draft?.step.startsWith("settings_") || draft?.numberStep === "update_number" || draft?.step === "update_number")) await showSettings(ctx, message);
+        else await showHome(ctx, message);
         return;
     }
 
@@ -130,40 +179,6 @@ export async function handleCallbackQuery(ctx: Context) {
         );
     } else if (data === "enter_custom") {
         await startNumberStep(ctx, "one_off_number");
-    } else if (data === "update_account") {
-        await startNumberStep(ctx, "update_number");
-    } else if (data === "update_times") {
-        userSessions.set(userId, { step: "update_notification_times" });
-        await ctx.reply(
-            "⏰ Enter notification times in 24-hour format, separated by commas.\n\n" +
-            "Example: 08:00, 16:00, 20:00\n\n" +
-            "Please enter your preferred times:"
-        );
-    } else if (data === "update_threshold") {
-        userSessions.set(userId, { step: "update_threshold" });
-        await ctx.reply("Please enter your new low balance threshold (in BDT):");
-    } else if (data === "update_threshold_days") {
-        userSessions.set(userId, { step: "update_threshold_days" });
-        await ctx.reply(
-            "⏳ <b>Days-Left Warning</b>\n\n" +
-            "Your balance is compared against how fast you actually use power, " +
-            "so you get warned with enough time to recharge.\n\n" +
-            "How many days of power left should trigger a warning?\n\n" +
-            "<i>Example: 5 (warn when about 5 days of power remain)</i>\n" +
-            "<i>Type '0' to disable and use only the BDT threshold</i>",
-            { parse_mode: "HTML" }
-        );
-    } else if (data === "update_hourly") {
-        userSessions.set(userId, { step: "update_hourly_threshold" });
-        await ctx.reply(
-            "⏰ <b>Low Balance Alerts</b>\n\n" +
-            "When your balance falls below a certain amount, your account is re-checked hourly. " +
-            "DESCO publishes one reading per day, so you'll get one alert per new reading.\n\n" +
-            "Please enter the minimum balance threshold (in BDT):\n\n" +
-            "<i>Example: 50 (you'll be alerted when balance ≤ 50 BDT)</i>\n" +
-            "<i>Type '0' to disable these alerts</i>",
-            { parse_mode: "HTML" }
-        );
     } else if (data === "toggle_subscription") {
         const user = await UserService.getUser(userId);
         if (!user) return;
@@ -174,7 +189,6 @@ export async function handleCallbackQuery(ctx: Context) {
         // Refresh notification schedules
         await refreshSchedules();
 
-        const statusText = newStatus ? "✅ ON" : "❌ OFF";
         const message = newStatus
             ? `✅ Notifications enabled!\n\nYou'll receive balance updates at: ${user.notificationTimes.join(", ")}`
             : "❌ Notifications disabled.";

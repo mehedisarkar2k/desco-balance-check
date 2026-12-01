@@ -1,0 +1,82 @@
+[
+ {
+  "month": "2026-06",
+  "consumedUnit": 107.1,
+  "consumedTaka": 667.35,
+  "maximumDemand": 2.1603,
+  "apf": 1.0,
+  "meterType": "UNIFIED",
+  "qualityStatus": "VALID",
+  "qualityCheckedAt": "2026-12-01T03:43:46.666Z",
+  "consumedUnitExcluded": false,
+  "consumedTakaExcluded": false,
+  "maximumDemandExcluded": false
+ },
+ {
+  "month": "2026-07",
+  "consumedUnit": 215.48,
+  "consumedTaka": 1597.86,
+  "maximumDemand": 2.7258,
+  "apf": 1.0,
+  "meterType": "UNIFIED",
+  "qualityStatus": "VALID",
+  "qualityCheckedAt": "2026-12-01T03:43:46.666Z",
+  "consumedUnitExcluded": false,
+  "consumedTakaExcluded": false,
+  "maximumDemandExcluded": false
+ },
+ {
+  "month": "2026-08",
+  "consumedUnit": 245.35,
+  "consumedTaka": 1869.68,
+  "maximumDemand": 0.0,
+  "apf": 1.0,
+  "meterType": "UNIFIED",
+  "qualityStatus": "INVALID_MIXED_ZERO",
+  "qualityReason": "maximumDemand reads zero while another supported metric for the same month does not — excluded from calculations; the other supported metrics for this month remain usable.",
+  "qualityCheckedAt": "2026-12-01T03:43:46.666Z",
+  "consumedUnitExcluded": false,
+  "consumedTakaExcluded": false,
+  "maximumDemandExcluded": true
+ },
+ {
+  "month": "2026-09",
+  "consumedUnit": 208.94,
+  "consumedTaka": 1538.35,
+  "maximumDemand": 0.0,
+  "apf": 1.0,
+  "meterType": "UNIFIED",
+  "qualityStatus": "INVALID_MIXED_ZERO",
+  "qualityReason": "maximumDemand reads zero while another supported metric for the same month does not — excluded from calculations; the other supported metrics for this month remain usable.",
+  "qualityCheckedAt": "2026-12-01T03:43:46.666Z",
+  "consumedUnitExcluded": false,
+  "consumedTakaExcluded": false,
+  "maximumDemandExcluded": true
+ },
+ {
+  "month": "2026-10",
+  "consumedUnit": 233.92,
+  "consumedTaka": 1765.67,
+  "maximumDemand": 2.2969,
+  "apf": 1.0,
+  "meterType": "UNIFIED",
+  "qualityStatus": "VALID",
+  "qualityCheckedAt": "2026-12-01T03:43:46.666Z",
+  "consumedUnitExcluded": false,
+  "consumedTakaExcluded": false,
+  "maximumDemandExcluded": false
+ },
+ {
+  "month": "2026-11",
+  "consumedUnit": 127.27,
+  "consumedTaka": 838.79,
+  "maximumDemand": 2.7998,
+  "apf": 1.0,
+  "meterType": "UNIFIED",
+  "qualityStatus": "VALID",
+  "qualityCheckedAt": "2026-12-01T03:43:46.666Z",
+  "consumedUnitExcluded": false,
+  "consumedTakaExcluded": false,
+  "maximumDemandExcluded": false
+ }
+]

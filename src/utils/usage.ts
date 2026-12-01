@@ -9,8 +9,9 @@ import {
 } from "../desco";
 import { projectRunway, monthToDateUnits } from "../domain/runway";
 import { PendingCharges, RechargeTerms, deriveRechargeTerms, pendingCharges } from "../domain/recharge";
-import { staleAsOf } from "../descoStore";
+import { fetchedAtOf, markFetched, readSnapshot, staleAsOf } from "../descoStore";
 import type { ReplyLanguage } from "../ai/language";
+import { estimatePendingRecharge, PendingRechargeEstimate, successfulRecharge } from "../domain/pendingRecharge";
 import { shiftDate, todayInBillingZone } from "./dates";
 
 /**
@@ -58,7 +59,7 @@ export { todayInBillingZone };
 
 /** Date range ending the day before `readingTime`, covering `days` days. */
 export function consumptionRange(readingTime: string, days: number): { dateFrom: string; dateTo: string } {
-    const end = Date.parse(readingTime);
+    const end = Date.parse(readingTime.slice(0, 10));
     return {
         dateFrom: toDateString(new Date(end - days * DAY_MS)),
         dateTo: toDateString(new Date(end)),
@@ -209,6 +210,10 @@ export function summarizeUsage(
 
 export interface BalanceReport {
     data: DescoResponse;
+    /** Original balance fetch time, including saved-copy and fallback reads. */
+    checkedAt?: Date;
+    latestRecharge: RechargeRecord | null;
+    pendingRecharge: PendingRechargeEstimate;
     /** Null when the daily series is unavailable; the balance is still usable. */
     usage: UsageSummary | null;
     /** The daily readings behind `usage`, so any further projection uses the same inputs. */
@@ -265,7 +270,7 @@ export async function getBalanceReport(params: FetchBalanceParams, historyDays =
             usage = summarizeUsage(
                 rateRows.length >= 2 ? rateRows : rows,
                 result.data.balance,
-                result.data.readingTime,
+                result.data.readingTime.slice(0, 10),
                 rows
             );
 
@@ -283,10 +288,32 @@ export async function getBalanceReport(params: FetchBalanceParams, historyDays =
     }
 
     const recharges = await rechargesPromise;
-    const terms = deriveRechargeTerms(recharges ?? []);
-    const pending = recharges ? pendingCharges(terms, today.slice(0, 7)) : null;
+    return { success: true, report: completeBalanceReport(result.data, usage, rows, recharges) };
+}
 
-    return { success: true, report: { data: result.data, usage, rows, recharges, terms, pending } };
+function completeBalanceReport(data: DescoResponse, usage: UsageSummary | null, rows: DailyConsumption[] | null, recharges: RechargeRecord[] | null): BalanceReport {
+    const successful = (recharges ?? []).filter(successfulRecharge).sort((a, b) => b.rechargeDate.localeCompare(a.rechargeDate));
+    const latestRecharge = successful[0] ?? null;
+    const checkedAt = fetchedAtOf(data);
+    const pendingRecharge = estimatePendingRecharge(data.balance, data.readingTime, recharges ?? [], usage?.takaPerDay ?? null, new Date());
+    if (usage && pendingRecharge.recharges.length) {
+        // The recharged credit is spent at slab rates too, so project it like any balance.
+        const readingDate = data.readingTime.slice(0, 10);
+        const monthUnits = rows ? monthToDateUnits(rows, readingDate) : null;
+        const runway = rows && monthUnits !== null
+            ? projectRunway(rows, pendingRecharge.expected, readingDate, usage.kwhPerDay, monthUnits)
+            : null;
+        if (runway) {
+            usage = { ...usage, daysRemaining: runway.days, runoutDate: runway.runoutDate, tariffAware: true };
+        } else if (pendingRecharge.daysRemaining !== null) {
+            usage = { ...usage, daysRemaining: pendingRecharge.daysRemaining, tariffAware: false,
+                runoutDate: new Date(pendingRecharge.estimatedAt.getTime() + pendingRecharge.daysRemaining * DAY_MS) };
+        }
+    }
+    const terms = deriveRechargeTerms(successful);
+    const pending = recharges ? pendingCharges(terms, todayInBillingZone().slice(0, 7)) : null;
+
+    return { data, usage, rows, recharges, terms, pending, checkedAt, latestRecharge, pendingRecharge };
 }
 
 /** Short "8 Oct" style date. Dates from DESCO are parsed as UTC midnight. */
@@ -340,4 +367,21 @@ export function isLowBalance(
 ): boolean {
     if (balance <= thresholdTaka) return true;
     return usage !== null && usage.daysRemaining <= thresholdDays;
+}
+
+/** Home uses saved copies only; navigation must not trigger a DESCO fetch. */
+export async function getSavedBalanceReport(params: FetchBalanceParams): Promise<BalanceReport | null> {
+    const suffix = `${params.accountNo ?? ""}:${params.meterNo ?? ""}`;
+    const [balance, daily, recharges] = await Promise.all([
+        readSnapshot<{ data: DescoResponse }>(`balance:${suffix}`),
+        readSnapshot<DailyConsumption[]>(`daily:${suffix}`),
+        readSnapshot<RechargeRecord[]>(`recharges:${suffix}`),
+    ]);
+    if (!balance?.payload?.data) return null;
+    const data = markFetched(balance.payload.data, new Date(balance.fetchedAt));
+    const rows = Array.isArray(daily?.payload) ? daily.payload.filter(row => row.date <= data.readingTime.slice(0, 10)) : null;
+    const rateStart = consumptionRange(data.readingTime, USAGE_WINDOW_DAYS + 1).dateFrom;
+    const rateRows = rows?.filter(row => row.date >= rateStart) ?? [];
+    const usage = rows ? summarizeUsage(rateRows.length >= 2 ? rateRows : rows, data.balance, data.readingTime.slice(0, 10), rows) : null;
+    return completeBalanceReport(data, usage, rows, Array.isArray(recharges?.payload) ? recharges.payload : null);
 }

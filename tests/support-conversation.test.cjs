@@ -54,7 +54,7 @@ function ctx(id = 123, text = 'The balance estimate is wrong', messageId = nextI
 
 beforeEach(() => {
     records = new Map([[123, ticket()]]); sent = []; replies = []; nextId = 500;
-    user = { telegramId: 123, firstName: 'Customer', language: 'en', accountNo: 'fixture' };
+    user = { descoConsentAt: new Date(), telegramId: 123, firstName: 'Customer', language: 'en', accountNo: 'fixture' };
     mock.method(UserService, 'getUser', async () => user);
     mock.method(bot.telegram, 'sendMessage', async (id, text, extra) => {
         const message = { message_id: nextId++, chat: { id }, text, extra }; sent.push(message); return message;
