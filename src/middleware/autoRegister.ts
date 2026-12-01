@@ -1,3 +1,4 @@
+import { ADMIN_CHAT_ID } from "../bot";
 import { userSessions } from "../handlers/guidedSession";
 import { ensureContextConsent } from "../services/ConsentService";
 import { Context } from "telegraf";
@@ -21,8 +22,10 @@ export async function autoRegisterMiddleware(ctx: Context, next: () => Promise<v
 
     // Menus, privacy actions and replies to guided questions need no DESCO read.
     const localCommand = /^\/(start|help|me|update|delete|cancel|leave)(?:@\w+)?(?:\s|$)/.test(text ?? "");
+    // Admin tools act on other users or on the bot, never on the admin's own DESCO account.
+    const adminCommand = ctx.from?.id === ADMIN_CHAT_ID && /^\/(release|tickets|ticket|reply|actas|done)(?:@\w+)?(?:\s|$)/.test(text ?? "");
     const step = userSessions.get(ctx.from?.id ?? 0)?.step ?? "";
     const guidedReply = text !== null && !text.startsWith("/") && /^(setup_number|update_number|one_off_number|settings_)/.test(step);
-    if (text !== null && !localCommand && !guidedReply && !(await ensureContextConsent(ctx, next))) return;
+    if (text !== null && !localCommand && !adminCommand && !guidedReply && !(await ensureContextConsent(ctx, next))) return;
     await next();
 }

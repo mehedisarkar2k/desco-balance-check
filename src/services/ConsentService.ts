@@ -8,8 +8,8 @@ import { userSessions } from "../handlers/guidedSession";
 import { consentMessage } from "../utils/privacyText";
 
 export function needsDescoConsent(user: Pick<IUser, "telegramId" | "accountNo" | "meterNo" | "descoConsentAt">): boolean {
-    const exempt = user.telegramId === ADMIN_CHAT_ID && Boolean(process.env.DESCO_ACCOUNT_NO) &&
-        user.accountNo === process.env.DESCO_ACCOUNT_NO;
+    const adminAccount = process.env.DESCO_ACCOUNT_NO ?? process.env.ACCOUNT_NO;
+    const exempt = user.telegramId === ADMIN_CHAT_ID && Boolean(adminAccount) && user.accountNo === adminAccount;
     return Boolean(user.accountNo || user.meterNo) && !user.descoConsentAt && !exempt;
 }
 
