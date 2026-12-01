@@ -19,6 +19,7 @@ const { BOT_COMMANDS } = require('../dist/botCommands');
 const desco = require('../dist/desco');
 const usage = require('../dist/utils/usage');
 const overview = require('../dist/utils/overview');
+const realReports = { balance: usage.getBalanceReport, overview: overview.getOverview, recharges: overview.getRecharges };
 const cron = require('node-cron');
 const times = require('../dist/utils/times');
 
@@ -283,5 +284,48 @@ test('both localized deletion results offer working setup buttons, including an 
             assert.equal(userSessions.get(id).step, 'desco_consent');
             assert.equal(reads, 0);
         }
+    }
+});
+
+test('membership updates never register users and only update existing blocked state', async () => {
+    const creates = [], writes = [];
+    mock.method(UserService, 'findOrCreate', async (...args) => creates.push(args));
+    mock.method(User, 'updateOne', async (...args) => { writes.push(args); update(args[1]); return { modifiedCount: 1 }; });
+    let next = 0;
+    for (const status of ['kicked', 'member']) {
+        const ctx = context(); delete ctx.message;
+        ctx.updateType = 'my_chat_member'; ctx.myChatMember = { new_chat_member: { status } };
+        await autoRegisterMiddleware(ctx, async () => { next++; });
+        if (status === 'kicked') assert.ok(user.blockedAt instanceof Date);
+        else assert.equal(user.blockedAt, undefined);
+    }
+    // No existing document is also a no-op, with no upsert or registration.
+    mock.method(User, 'updateOne', async () => ({ modifiedCount: 0 }));
+    const absent = context(); delete absent.message; absent.updateType = 'my_chat_member';
+    absent.myChatMember = { new_chat_member: { status: 'kicked' } };
+    await autoRegisterMiddleware(absent, async () => {});
+    assert.equal(creates.length, 0); assert.equal(next, 2);
+    assert.deepEqual(writes[0][0], { telegramId: id }); assert.ok(writes[0][1].blockedAt instanceof Date);
+    assert.deepEqual(writes[1], [{ telegramId: id }, { $unset: { blockedAt: '' } }]);
+    assert.equal(writes.some(args => args[2]?.upsert), false);
+});
+
+for (const language of ['en', 'bn']) test(`account-only link refusal shows masked meter prompt for all reports in ${language}`, async () => {
+    user.language = language; user.accountNo = '12341270'; delete user.meterNo; user.descoConsentAt = new Date();
+    const failure = { success: false, reason: 'link_refused' };
+    // Exercise the actual report helpers, rather than mocking away reason propagation.
+    mock.method(usage, 'getBalanceReport', realReports.balance);
+    mock.method(overview, 'getOverview', realReports.overview);
+    mock.method(overview, 'getRecharges', realReports.recharges);
+    mock.method(desco, 'fetchBalance', async () => failure);
+    mock.method(desco, 'fetchDailyConsumption', async () => null);
+    mock.method(desco, 'fetchRechargeHistory', async (_, __, ___, ____, onFailure) => { onFailure?.('link_refused'); return null; });
+    for (const run of [c => performBalanceCheck(c, { accountNo: user.accountNo }), c => performOverview(c, { accountNo: user.accountNo }, 7), c => performRechargeHistory(c, { accountNo: user.accountNo }, 30)]) {
+        const ctx = context(); await run(ctx);
+        assert.match(ctx.replies[0].text, /••••1270/); assert.ok(!ctx.replies[0].text.includes('12341270'));
+        assert.deepEqual(buttons(ctx.replies[0]).map(b => b.callback_data), ['number_add_meter', 'home']);
+        assert.match(sent.at(-1)[1], /needs meter number/);
+        if (language === 'en') assert.match(ctx.replies[0].text, /account number alone/);
+        else assert.match(ctx.replies[0].text, /মিটার নম্বর/);
     }
 });

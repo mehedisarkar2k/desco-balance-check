@@ -269,6 +269,7 @@ export async function getBalanceReport(params: FetchBalanceParams, historyDays =
     report?: BalanceReport;
     error?: string;
     attemptedUrls?: string[];
+    reason?: import("../desco").DescoReadFailure;
 }> {
     const result = await fetchBalance(params);
 
@@ -277,6 +278,7 @@ export async function getBalanceReport(params: FetchBalanceParams, historyDays =
             success: false,
             error: result.error,
             attemptedUrls: result.attemptedUrls,
+            reason: result.reason,
         };
     }
 

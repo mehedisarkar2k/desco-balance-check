@@ -195,3 +195,39 @@ test('legacy summary snapshots do not expose owner identity', async () => {
     assert.equal(saved.length, 1);
     assert.doesNotMatch(JSON.stringify([info, saved]), /Private|customerName|installationAddress/);
 });
+
+test('link sends both known numbers and retains single-number bodies', async () => {
+    for (const params of [{ accountNo: '12341270', meterNo: '12345678901' }, { accountNo: '12345678' }, { meterNo: '987654321' }]) {
+        await slots.withLinkedAccount(params, async () => {});
+        assert.deepEqual(calls.filter(c => c.url.endsWith('/accounts/link')).at(-1).data, params);
+    }
+});
+
+test('link refusal survives balance and recharge failures without leaking numbers, with saved balance fallback', async () => {
+    const store = require('../dist/descoStore');
+    const logs = [];
+    mock.method(console, 'warn', (...args) => logs.push(args));
+    mock.method(console, 'error', (...args) => logs.push(args));
+    mock.method(store, 'readSnapshot', async () => null);
+    handler = (config, path) => path === '/accounts/link' ? response(config, { errorCode: 'NOT_FOUND' }, 404) : undefined;
+    const params = { accountNo: '12341270' };
+    const result = await desco.fetchBalance(params);
+    assert.equal(result.success, false); assert.equal(result.reason, 'link_refused');
+    let reason;
+    assert.equal(await desco.fetchRechargeHistory(params, '2026-11-01', '2026-12-01', undefined, value => { reason = value; }), null);
+    assert.equal(reason, 'link_refused');
+    assert.doesNotMatch(JSON.stringify(logs), /12341270|1270/);
+    mock.method(store, 'readSnapshot', async () => ({ fetchedAt: new Date(0), payload: { data: { balance: 50, readingTime: '2026-11-30', currentMonthTaka: 0 }, prefix: 'portal' } }));
+    const saved = await desco.fetchBalance(params);
+    assert.equal(saved.success, true); assert.equal(saved.data.balance, 50); assert.equal(saved.reason, undefined);
+});
+
+test('capacity, existing-link, authentication, infrastructure and read refusals do not request a meter', async () => {
+    mock.method(console, 'warn', () => {}); mock.method(console, 'error', () => {});
+    for (const [status, code] of [[409, 'LINKED_ACCOUNT_LIMIT_REACHED'], [409, 'ACCOUNT_ALREADY_LINKED'], [401, 'AUTHENTICATION_REQUIRED'], [503, 'NOT_FOUND']]) {
+        handler = (config, path) => path === '/accounts/link' ? response(config, { errorCode: code }, status) : undefined;
+        assert.equal((await desco.fetchBalance({ accountNo: `${status}${code}` })).reason, undefined);
+    }
+    handler = (config, path) => path.endsWith('/balance') ? response(config, { errorCode: 'NOT_FOUND' }, 404) : undefined;
+    assert.equal((await desco.fetchBalance({ accountNo: 'read-failure' })).reason, undefined);
+});

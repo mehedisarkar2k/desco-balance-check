@@ -30,7 +30,7 @@ export async function performBalanceCheck(
         accountNo: params.accountNo,
         meterNo: params.meterNo
     }).catch((error: unknown) => ({
-        success: false as const, report: undefined, attemptedUrls: undefined,
+        reason: undefined, success: false as const, report: undefined, attemptedUrls: undefined,
         error: error instanceof Error ? error.message : String(error),
     }));
 
@@ -44,7 +44,7 @@ export async function performBalanceCheck(
         return;
     }
 
-    await reportFailure(ctx, "Balance Fetch Failed", result.error, result.attemptedUrls, newMessage);
+    await reportFailure(ctx, "Balance Fetch Failed", result.error, result.attemptedUrls, newMessage, result.reason === "link_refused" && !params.meterNo ? params.accountNo : undefined);
 }
 
 export async function performOverview(
@@ -71,7 +71,7 @@ export async function performOverview(
         return;
     }
 
-    await reportFailure(ctx, "Overview Fetch Failed", result.error, result.attemptedUrls);
+    await reportFailure(ctx, "Overview Fetch Failed", result.error, result.attemptedUrls, false, result.reason === "link_refused" && !params.meterNo ? params.accountNo : undefined);
 }
 
 export async function performRechargeHistory(
@@ -95,7 +95,7 @@ export async function performRechargeHistory(
         return;
     }
 
-    await reportFailure(ctx, "Recharge History Fetch Failed", result.error);
+    await reportFailure(ctx, "Recharge History Fetch Failed", result.error, undefined, false, result.reason === "link_refused" && !params.meterNo ? params.accountNo : undefined);
 }
 
 /** Tells the user something went wrong and forwards the detail to the admin. */
@@ -104,17 +104,26 @@ async function reportFailure(
     title: string,
     error?: string,
     attemptedUrls?: string[],
-    newMessage = false
+    newMessage = false,
+    needsMeterAccount?: string
 ) {
-    const errorMsg = error || "Incomplete data received from API";
+    const errorMsg = needsMeterAccount ? "needs meter number" : error || "Incomplete data received from API";
     console.error(`${title} for user ${ctx.from?.id}:`, errorMsg);
 
     const language = userLanguage(await UserService.getUser(userIdOf(ctx)!), ctx);
     const retry = title.startsWith("Overview") ? "home_usage" : title.startsWith("Recharge") ? "home_recharges" : "home_balance";
-    const failureText = language === "bn"
+    let failureText = language === "bn"
         ? "<b>⚠️ তথ্য আনা যায়নি</b>\nDESCO অনুরোধ ব্যর্থ হয়েছে।\nসাপোর্টকে জানানো হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।"
         : "<b>⚠️ Couldn’t load your data</b>\nDESCO request failed.\nSupport has been notified. Try again in a few minutes.";
-    const rows = [[{ text: language === "bn" ? "আবার চেষ্টা" : "Try again", callback_data: retry }, { text: language === "bn" ? "‹ হোম" : "‹ Home", callback_data: "home" }]];
+    let rows = [[{ text: language === "bn" ? "আবার চেষ্টা" : "Try again", callback_data: retry }, { text: language === "bn" ? "‹ হোম" : "‹ Home", callback_data: "home" }]];
+    if (needsMeterAccount) {
+        const masked = `••••${needsMeterAccount.slice(-4)}`;
+        failureText = language === "bn"
+            ? `DESCO-র নতুন পোর্টাল শুধু অ্যাকাউন্ট নম্বর দিয়ে ${masked} অ্যাকাউন্টটি খুঁজে পায়নি। আপনার মিটার নম্বর পাঠান (মিটার কার্ড বা রিচার্জ SMS-এ পাবেন), আমি দুটি নম্বর একসঙ্গে দিয়ে আবার চেষ্টা করব।`
+            : `DESCO's new portal couldn't find account ${masked} with the account number alone. Please send your meter number (on your meter card or recharge SMS) and I'll try both together.`;
+        rows = [[{ text: language === "bn" ? "➕ মিটার নম্বর যোগ করুন" : "➕ Add meter number", callback_data: "number_add_meter" }],
+            [{ text: language === "bn" ? "‹ হোম" : "‹ Home", callback_data: "home" }]];
+    }
     if (newMessage) await ctx.reply(failureText, { parse_mode: "HTML", reply_markup: { inline_keyboard: rows } });
     else await showScreen(ctx, failureText, rows);
 

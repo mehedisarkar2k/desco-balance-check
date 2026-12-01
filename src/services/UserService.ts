@@ -54,6 +54,15 @@ export class UserService {
         return await User.findOneAndUpdate({ telegramId }, update, { new: true });
     }
 
+    /** Add a verified meter only if the account verified with it is still saved. */
+    static async addMeterNumber(telegramId: number, accountNo: string, meterNo: string): Promise<IUser | null> {
+        return User.findOneAndUpdate({ telegramId, accountNo }, { $set: { meterNo } }, { new: true });
+    }
+
+    static async clearBlocked(telegramId: number): Promise<void> {
+        await User.updateOne({ telegramId }, { $unset: { blockedAt: "" } });
+    }
+
     /** Reminders and low-balance alerts as a new user gets them by default. */
     static async enableDefaultAlerts(telegramId: number): Promise<IUser | null> {
         return await User.findOneAndUpdate(

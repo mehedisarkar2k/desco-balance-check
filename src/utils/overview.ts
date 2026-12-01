@@ -154,7 +154,7 @@ export function summarizePeriod(deltas: DailyDelta[]): PeriodSummary | null {
 export async function getOverview(
     params: FetchBalanceParams,
     requestedDays: number
-): Promise<{ success: boolean; overview?: Overview; error?: string; attemptedUrls?: string[] }> {
+): Promise<{ success: boolean; overview?: Overview; error?: string; reason?: import("../desco").DescoReadFailure; attemptedUrls?: string[] }> {
     // Recharges cover exactly the requested window. They used to share the
     // wider range fetched for the tariff curve, so "/usage 7" listed a
     // recharge from three weeks earlier under "last 7d".
@@ -187,6 +187,7 @@ export async function getOverview(
             success: false,
             error: balanceResult?.error ?? "DESCO did not respond (it may be slow or unavailable right now)",
             attemptedUrls: balanceResult?.attemptedUrls,
+            reason: balanceResult?.reason,
         };
     }
 
@@ -222,7 +223,7 @@ export async function getOverview(
 export async function getRecharges(
     params: FetchBalanceParams,
     requestedDays: number
-): Promise<{ success: boolean; recharges?: RechargeRecord[]; error?: string }> {
+): Promise<{ success: boolean; recharges?: RechargeRecord[]; error?: string; reason?: import("../desco").DescoReadFailure }> {
     // Anchored to today rather than to a meter reading date. This previously
     // called getBalance purely to borrow its readingTime, which tied recharge
     // history to an unrelated endpoint: when getBalance was slow, /recharges
@@ -230,11 +231,13 @@ export async function getRecharges(
     // single recharge. Recharges are timestamped payments, not meter readings,
     // so today's date is the correct anchor anyway.
     const { dateFrom, dateTo } = consumptionRange(todayInBillingZone(), requestedDays);
-    const recharges = await fetchRechargeHistory(params, dateFrom, dateTo);
+    let reason: import("../desco").DescoReadFailure | undefined;
+    const recharges = await fetchRechargeHistory(params, dateFrom, dateTo, undefined, value => { reason = value; });
 
     if (recharges === null) {
         return {
             success: false,
+            reason,
             error: "DESCO did not return recharge history (it may be slow or unavailable right now)",
         };
     }

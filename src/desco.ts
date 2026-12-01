@@ -1,6 +1,5 @@
 import { cachedSeries, isFresh, markFetched, markStale, readSnapshot, waitBriefly, writeSnapshot } from "./descoStore";
 import { previousMonthInBillingZone, shiftDate, todayInBillingZone } from "./utils/dates";
-import { maskNumber } from "./utils/html";
 import { PortalError, portalRequest } from "./desco/portalClient";
 import { withLinkedAccount } from "./desco/slots";
 export { countDescoCalls } from "./desco/portalClient";
@@ -54,15 +53,18 @@ function memoKey(params: FetchBalanceParams): string {
 function toNumber(value: unknown): number {
     return value === null || value === undefined || value === "" ? NaN : Number(value);
 }
+export type DescoReadFailure = "link_refused";
+function isLinkRefusal(error: unknown): boolean {
+    return error instanceof PortalError && error.status >= 400 && error.status < 500 &&
+        error.status !== 401 && error.path === "/accounts/link" && Boolean(error.errorCode) &&
+        !["LINKED_ACCOUNT_LIMIT_REACHED", "ACCOUNT_ALREADY_LINKED"].includes(error.errorCode!);
+}
 export type DescoNumberCheck = "found" | "not_found" | "unreachable";
 export async function verifyDescoNumber(params: FetchBalanceParams): Promise<DescoNumberCheck> {
     try {
         return await withLinkedAccount(params, async (account) => account.status === "ACTIVE" ? "found" : "not_found");
     } catch (error) {
-        return error instanceof PortalError && error.status >= 400 && error.status < 500 &&
-            error.status !== 401 && error.path === "/accounts/link" && Boolean(error.errorCode) &&
-            !["LINKED_ACCOUNT_LIMIT_REACHED", "ACCOUNT_ALREADY_LINKED"].includes(error.errorCode!)
-            ? "not_found" : "unreachable";
+        return isLinkRefusal(error) ? "not_found" : "unreachable";
     }
 }
 type PortalValue = number | string | null;
@@ -85,10 +87,10 @@ interface PortalResponses {
 }
 interface TransportFailure { response?: unknown; code?: string; message?: string }
 const inFlight = new Map<string, Promise<unknown>>();
-async function dataGet<P extends keyof PortalResponses>(params: FetchBalanceParams, path: P, query: Record<string, string> = {}): Promise<PortalResponses[P] | null> {
+async function dataGetResult<P extends keyof PortalResponses>(params: FetchBalanceParams, path: P, query: Record<string, string> = {}): Promise<{ data: PortalResponses[P] | null; reason?: DescoReadFailure }> {
     const suffix = new URLSearchParams(query).toString();
     const key = `${memoKey(params)}:${path}?${suffix}`;
-    if (inFlight.has(key)) return inFlight.get(key)! as Promise<PortalResponses[P] | null>;
+    if (inFlight.has(key)) return inFlight.get(key)! as Promise<{ data: PortalResponses[P] | null; reason?: DescoReadFailure }>;
     const request = withLinkedAccount(params, async (account) => {
         if (account.status !== "ACTIVE") return null;
         const url = `/accounts/${encodeURIComponent(account.accountId)}/${path}${suffix ? `?${suffix}` : ""}`;
@@ -104,15 +106,21 @@ async function dataGet<P extends keyof PortalResponses>(params: FetchBalancePara
             }
             throw caught;
         }
-    }).catch((error: unknown) => {
+    }).then(data => ({ data })).catch((error: unknown) => {
         const code = error instanceof PortalError ? error.errorCode :
             (error && typeof error === "object" && "code" in error ? error.code : undefined);
         // Only symbolic codes: never log a response, request, account or meter number.
         console.warn("DESCO portal read failed:", typeof code === "string" && /^[A-Z_]+$/.test(code) ? code : "UNKNOWN_ERROR");
-        return null;
+        return { data: null, reason: isLinkRefusal(error) ? "link_refused" as const : undefined };
     });
     inFlight.set(key, request);
     try { return await request; } finally { inFlight.delete(key); }
+}
+
+async function dataGet<P extends keyof PortalResponses>(params: FetchBalanceParams, path: P, query: Record<string, string> = {}, onFailure?: (reason: DescoReadFailure) => void): Promise<PortalResponses[P] | null> {
+    const result = await dataGetResult(params, path, query);
+    if (result.reason) onFailure?.(result.reason);
+    return result.data;
 }
 
 /**
@@ -141,6 +149,7 @@ export async function fetchBalance(params?: FetchBalanceParams): Promise<{
     prefix?: string;
     error?: string;
     attemptedUrls?: string[];
+    reason?: DescoReadFailure;
 }> {
     if (!params) {
         return { success: false, error: "Account parameters are required" };
@@ -186,12 +195,13 @@ export async function fetchBalance(params?: FetchBalanceParams): Promise<{
     }
 
     const attemptedUrls = outcome === "slow" ? [] : outcome.attemptedUrls;
-    console.error(`❌ DESCO portal failed for account ${maskNumber(accountNo)}, meter ${maskNumber(meterNo)}`);
+    console.error("❌ DESCO portal balance read failed");
 
     return {
         success: false,
         error: "Failed to fetch balance from DESCO portal",
         attemptedUrls,
+        reason: outcome === "slow" ? undefined : outcome.reason,
     };
 }
 
@@ -199,9 +209,9 @@ export async function fetchBalance(params?: FetchBalanceParams): Promise<{
 async function fetchLiveBalance(
     params: FetchBalanceParams,
     key: string
-): Promise<{ data?: DescoResponse; prefix?: string; attemptedUrls: string[] }> {
-    const data = await dataGet(params, "balance");
-    if (data?.balance === null || data?.balance === undefined || !data?.readingTime) return { attemptedUrls: [] };
+): Promise<{ data?: DescoResponse; prefix?: string; attemptedUrls: string[]; reason?: DescoReadFailure }> {
+    const { data, reason } = await dataGetResult(params, "balance");
+    if (data?.balance === null || data?.balance === undefined || !data?.readingTime) return { attemptedUrls: [], reason };
     const result: DescoResponse = {
         balance: Number(data.balance),
         currentMonthTaka: Number(data.currentMonthConsumedTaka ?? 0),
@@ -352,7 +362,8 @@ export async function fetchRechargeHistory(
     params: FetchBalanceParams,
     dateFrom: string,
     dateTo: string,
-    prefix?: string
+    prefix?: string,
+    onFailure?: (reason: DescoReadFailure) => void
 ): Promise<RechargeRecord[] | null> {
     return cachedSeries<RechargeRecord>({
         key: `recharges:${memoKey(params)}`,
@@ -363,7 +374,7 @@ export async function fetchRechargeHistory(
         dateOf: (row) => row.rechargeDate.slice(0, 10),
         sort: (a, b) => b.rechargeDate.localeCompare(a.rechargeDate),
         load: async () => {
-            const rows = await dataGet(params, "transactions", { dateFrom, dateTo });
+            const rows = await dataGet(params, "transactions", { dateFrom, dateTo }, onFailure);
             if (!Array.isArray(rows)) return null;
             // Explicit allowlist: recharge tokens never reach callers or the snapshot store.
             return rows.map((row) => ({

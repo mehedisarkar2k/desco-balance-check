@@ -11,8 +11,16 @@ export async function autoRegisterMiddleware(ctx: Context, next: () => Promise<v
     const summary = text?.startsWith("/") ? text.split(/\s/)[0] : text !== null ? `text (${text.length} chars)` : "";
     console.log(`📨 ${ctx.updateType} from ${ctx.from?.id ?? "unknown"} ${summary}`.trim());
 
-    // Auto-register user on any interaction
-    if (ctx.from) {
+    if (ctx.myChatMember) {
+        const status = ctx.myChatMember.new_chat_member.status;
+        if (ctx.chat?.type === "private") {
+            if (status === "kicked") await UserService.markBlocked(ctx.chat.id);
+            else if (status === "member") await UserService.clearBlocked(ctx.chat.id);
+        }
+    }
+
+    // Membership/service updates must never recreate a deleted user.
+    if (ctx.from && (ctx.updateType === "message" || ctx.updateType === "callback_query")) {
         await UserService.findOrCreate(ctx.from.id, {
             username: ctx.from.username,
             firstName: ctx.from.first_name,
@@ -25,7 +33,7 @@ export async function autoRegisterMiddleware(ctx: Context, next: () => Promise<v
     // Admin tools act on other users or on the bot, never on the admin's own DESCO account.
     const adminCommand = ctx.from?.id === ADMIN_CHAT_ID && /^\/(release|tickets|ticket|reply|actas|done)(?:@\w+)?(?:\s|$)/.test(text ?? "");
     const step = userSessions.get(ctx.from?.id ?? 0)?.step ?? "";
-    const guidedReply = text !== null && !text.startsWith("/") && /^(setup_number|update_number|one_off_number|settings_)/.test(step);
+    const guidedReply = text !== null && !text.startsWith("/") && /^(setup_number|update_number|one_off_number|add_meter_number|settings_)/.test(step);
     if (text !== null && !localCommand && !adminCommand && !guidedReply && !(await ensureContextConsent(ctx, next))) return;
     await next();
 }

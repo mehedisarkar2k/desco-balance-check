@@ -248,3 +248,31 @@ test('consent resumes a saved callback without acknowledging the expired query a
     await handleCallbackQuery(c); assert.equal(reads, 0);
     await tap('desco_consent_continue'); assert.equal(reads, 1); assert.equal(answers, 1);
 });
+
+test('adding a meter verifies both numbers, preserves the account and shows the balance', async () => {
+    const balance = require('../dist/utils/balanceChecker');
+    const cards = [];
+    mock.method(balance, 'performBalanceCheck', async (_, params) => cards.push(params));
+    await tap('number_add_meter');
+    assert.equal(userSessions.get(id).step, 'add_meter_number');
+    await handleNumberStep(ctx(), 'add_meter_number', '12345678');
+    assert.equal(verifications.length, 0);
+    const c = ctx(); c.message = { text: '১২৩৪৫৬৭৮৯' };
+    await handleTextMessage(c);
+    assert.deepEqual(verifications, [{ accountNo: '87654321', meterNo: '123456789' }]);
+    assert.equal(user.accountNo, '87654321'); assert.equal(user.meterNo, '123456789');
+    assert.deepEqual(writes, [{ $set: { meterNo: '123456789' } }]);
+    assert.deepEqual(cards, [{ accountNo: '87654321', meterNo: '123456789' }]);
+});
+
+for (const outcome of ['not_found', 'unreachable']) test(`adding a meter keeps saved numbers on ${outcome} and offers recovery`, async () => {
+    await tap('number_add_meter');
+    mock.method(desco, 'verifyDescoNumber', async params => {
+        assert.deepEqual(params, { accountNo: '87654321', meterNo: '123456789' }); return outcome;
+    });
+    const c = ctx(); await handleNumberStep(c, 'add_meter_number', '123456789');
+    assert.equal(user.accountNo, '87654321'); assert.equal(user.meterNo, undefined); assert.equal(writes.length, 0);
+    assert.match(c.messages.at(-1).text, outcome === 'unreachable' ? /DESCO is busy/ : /couldn’t find/);
+    assert.deepEqual(c.messages.at(-1).extra.reply_markup.inline_keyboard.flat().map(b => b.text), ['Try again', '‹ Home', 'Support']);
+    await tap('number_again'); assert.equal(userSessions.get(id).step, 'add_meter_number');
+});

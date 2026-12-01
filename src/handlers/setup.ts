@@ -1,3 +1,4 @@
+import { handleSupport } from "./support";
 import type { Context } from "telegraf";
 import { UserService } from "../services/UserService";
 import { userLanguage } from "../ai/language";
@@ -52,7 +53,13 @@ export async function handleSetupCallback(ctx: Context, data: string): Promise<b
     const draft = userSessions.get(id);
     const language = userLanguage(await UserService.getUser(id), ctx);
     const l = menuLabels(language);
-    if (data === RELEASE_SETUP) {
+    if (data === "number_support" && draft?.numberStep === "add_meter_number") {
+        userSessions.delete(id);
+        await handleSupport(ctx);
+    } else if (data === "number_add_meter") {
+        const user = await UserService.getUser(id);
+        if (user?.accountNo && !user.meterNo) await startNumberStep(ctx, "add_meter_number");
+    } else if (data === RELEASE_SETUP) {
         await beginNumberFlow(ctx, "setup_number");
     } else if (data === RELEASE_NUMBER_HELP) {
         userSessions.set(id, { step: "setup_number", numberStep: "setup_number" });

@@ -45,7 +45,8 @@ function matches(account: LinkedAccount, params: FetchBalanceParams): boolean {
 }
 
 function linkBody(params: FetchBalanceParams): FetchBalanceParams {
-    return params.accountNo ? { accountNo: params.accountNo } : { meterNo: params.meterNo };
+    return { ...(params.accountNo ? { accountNo: params.accountNo } : {}),
+        ...(params.meterNo ? { meterNo: params.meterNo } : {}) };
 }
 
 async function unlink(accountId: string): Promise<void> {
