@@ -92,7 +92,7 @@ test('default menu and user help exclude admin commands; private admin scope inc
     assert.deepEqual(calls[0][0], USER_COMMANDS);
     assert.equal(calls[0][1], undefined);
     assert.deepEqual(calls[1][1], { scope: { type: 'chat', chat_id: ADMIN_CHAT_ID } });
-    assert.deepEqual(ADMIN_COMMANDS.map(c => c.command), ['reply', 'tickets', 'release']);
+    assert.deepEqual(ADMIN_COMMANDS.map(c => c.command), ['reply', 'tickets', 'users', 'release']);
     assert.equal(calls[1][0].length, BOT_COMMANDS.length);
     for (const command of ADMIN_COMMANDS) {
         assert.ok(!calls[0][0].some(c => c.command === command.command));

@@ -1,3 +1,4 @@
+import { userListEntry, userStatusCounts, USER_LIST_FIELDS } from "../utils/userList";
 import { dailyScreen, rechargeScreen } from "../utils/reportActions";
 import { needsDescoConsent } from "../services/ConsentService";
 import { Type } from "@google/genai";
@@ -1343,8 +1344,10 @@ const TOOLS: Record<string, Tool> = {
         declaration: {
             name: "list_users",
             description:
-                "ADMIN ONLY. Lists people registered with this bot, newest first, with their subscription " +
-                "status. Does not include DESCO account numbers or balances.",
+                "ADMIN ONLY. Lists users with current status and counts for the returned users. Show users grouped " +
+                "by status: blocked, deleted (kept for updates), new (never set up), consent (needs Continue), active. " +
+                "For active users show account kind, reminder times or reminders off, and language; for consent show asked date. " +
+                "Always show lastActive (Asia/Dhaka). Never include DESCO account or meter numbers.",
             parameters: {
                 type: Type.OBJECT,
                 properties: {
@@ -1366,20 +1369,10 @@ const TOOLS: Record<string, Tool> = {
             const users = await User.find(filter)
                 .sort({ createdAt: -1 })
                 .limit(limit)
-                .select("telegramId username firstName isSubscribed notificationTimes createdAt blockedAt accountNo meterNo");
+                .select(USER_LIST_FIELDS);
 
-            return {
-                users: users.map((user) => ({
-                    telegramId: user.telegramId,
-                    username: user.username ?? null,
-                    firstName: user.firstName ?? null,
-                    subscribed: user.isSubscribed,
-                    notificationTimes: user.notificationTimes,
-                    hasAccountConfigured: Boolean(user.accountNo || user.meterNo),
-                    blocked: Boolean(user.blockedAt),
-                    joined: user.createdAt?.toISOString().slice(0, 10) ?? null,
-                })),
-            };
+            const entries = users.map(userListEntry);
+            return { users: entries, total: entries.length, counts: userStatusCounts(entries) };
         },
     },
 
