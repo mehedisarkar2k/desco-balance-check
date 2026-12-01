@@ -1,9 +1,9 @@
+import { performBalanceCheck } from "../utils/balanceChecker";
 import { showStatus } from "../utils/statusCard";
 import { showScreen } from "./menu";
 import { userLanguage } from "../ai/language";
 import { Context } from "telegraf";
 import { UserService } from "../services/UserService";
-import { Markup } from "telegraf";
 import { formatCommandList } from "../botCommands";
 import { userIdOf } from "../services/SupportService";
 import { startNumberStep } from "./onboarding";
@@ -71,18 +71,10 @@ export async function handleBalance(ctx: Context) {
 
     const user = await UserService.getUser(userId);
 
-    // All users follow the same flow - no admin special treatment
+    // A saved number goes straight to the card; picking it again was an extra tap.
     if (user && (user.accountNo || user.meterNo)) {
-        // User has saved account details
-        await ctx.reply(
-            "Choose an option:",
-            Markup.inlineKeyboard([
-                [Markup.button.callback("Use My Saved Account", "use_saved")],
-                [Markup.button.callback("Enter Different Details", "enter_custom")]
-            ])
-        );
+        await performBalanceCheck(ctx, { accountNo: user.accountNo, meterNo: user.meterNo });
     } else {
-        // For users without saved details
         await startNumberStep(ctx, "one_off_number");
     }
 }
@@ -128,31 +120,9 @@ export async function handleSubscribe(ctx: Context) {
     if (!userId) return;
 
     const user = await UserService.getUser(userId);
-    if (!user) {
-        await ctx.reply("❌ Please use /start to set up your account first.");
+    if (!user || (!user.accountNo && !user.meterNo)) {
+        await showStatus(ctx, "missing");
         return;
     }
-
-    if (!user.accountNo && !user.meterNo) {
-        await ctx.reply("❌ Please set up your account details using /start before subscribing.");
-        return;
-    }
-
-    const status = user.isSubscribed ? "ON" : "OFF";
-    const toggleText = user.isSubscribed ? "Turn OFF" : "Turn ON";
-
-    await ctx.reply(
-        `🔔 <b>Notification Subscription</b>\n\n` +
-        `Current Status: <b>${status}</b>\n\n` +
-        `When subscribed, you'll receive balance updates at your set times.\n` +
-        `Current notification times: ${user.notificationTimes.join(", ")}`,
-        {
-            parse_mode: "HTML",
-            ...Markup.inlineKeyboard([
-                [Markup.button.callback(`${toggleText} Notifications`, "toggle_subscription")],
-                [Markup.button.callback("⚙️ Change Notification Times", "update_times")],
-                [Markup.button.callback("❌ Cancel", "cancel")]
-            ])
-        }
-    );
+    await showSettings(ctx);
 }
