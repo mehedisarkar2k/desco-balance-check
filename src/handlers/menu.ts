@@ -9,7 +9,7 @@ import { userIdOf } from "../services/SupportService";
 import { menuLabels, tr } from "../utils/menuText";
 
 export const button = (text: string, callback_data: string) => ({ text, callback_data });
-export async function showScreen(ctx: Context, text: string, rows: ReturnType<typeof button>[][]) {
+export async function showScreen(ctx: Context, text: string, rows: (ReturnType<typeof button> | { text: string; web_app: { url: string } })[][]) {
     const extra = { parse_mode: "HTML" as const, reply_markup: { inline_keyboard: rows } };
     if (ctx.callbackQuery && ctx.editMessageText) {
         try { await ctx.editMessageText(text, extra); return; }

@@ -18,10 +18,15 @@ export async function showWelcome(ctx: Context) {
     const user = await UserService.getUser(id);
     const language = userLanguage(user, ctx);
     userSessions.set(id, { step: "setup_welcome" });
+    const appUrl = process.env.RENDER_EXTERNAL_URL;
+    const appRows = appUrl?.startsWith("https://")
+        ? [[{ text: tr(language, "Set up account", "অ্যাকাউন্ট সেট আপ করুন"), web_app: { url: `${appUrl.replace(/\/$/, "")}/app` } }]]
+        : [];
     await showScreen(ctx, user?.dataDeletedAt
         ? tr(language, "<b>👋 Welcome back!</b>\nSet up again with an account or meter number.", "<b>👋 আবার স্বাগতম!</b>\nঅ্যাকাউন্ট বা মিটার নম্বর দিয়ে আবার শুরু করুন।")
         : tr(language, "<b>👋 Welcome!</b>\nI show your DESCO balance and warn you before it runs out.\nOne account or meter number is enough.", "<b>👋 স্বাগতম!</b>\nআমি আপনার DESCO ব্যালেন্স দেখাই, আর কমে গেলে আগেই জানাই।\nঅ্যাকাউন্ট বা মিটার নম্বর—যেকোনো একটি হলেই চলবে।"), [
         [button(tr(language, user?.dataDeletedAt ? "Set up again" : "Get started", user?.dataDeletedAt ? "আবার সেট আপ করুন" : "শুরু করুন"), "setup_begin")],
+        ...appRows,
         [button("English", "welcome_en"), button("বাংলা", "welcome_bn")],
     ]);
 }
