@@ -6,6 +6,7 @@ export interface LinkedAccount {
     accountNo?: string;
     meterNo?: string;
     status: string;
+    sourceSystem?: string;
 }
 
 interface AccountList {

@@ -91,7 +91,9 @@ async function dataGetResult<P extends keyof PortalResponses>(params: FetchBalan
     const suffix = new URLSearchParams(query).toString();
     const key = `${memoKey(params)}:${path}?${suffix}`;
     if (inFlight.has(key)) return inFlight.get(key)! as Promise<{ data: PortalResponses[P] | null; reason?: DescoReadFailure }>;
+    let linkedAs = "";
     const request = withLinkedAccount(params, async (account) => {
+        linkedAs = `${account.sourceSystem ?? "?"}/${account.status}`;
         if (account.status !== "ACTIVE") return null;
         const url = `/accounts/${encodeURIComponent(account.accountId)}/${path}${suffix ? `?${suffix}` : ""}`;
         try {
@@ -110,7 +112,11 @@ async function dataGetResult<P extends keyof PortalResponses>(params: FetchBalan
         const code = error instanceof PortalError ? error.errorCode :
             (error && typeof error === "object" && "code" in error ? error.code : undefined);
         // Only symbolic codes: never log a response, request, account or meter number.
-        console.warn("DESCO portal read failed:", typeof code === "string" && /^[A-Z_]+$/.test(code) ? code : "UNKNOWN_ERROR");
+        // Which step failed (link or a data endpoint) and how DESCO filed the account, so a
+        // refusal can be told apart from a missing balance without logging any number.
+        const step = error instanceof PortalError && error.path === "/accounts/link" ? "link" : path;
+        console.warn("DESCO portal read failed:", typeof code === "string" && /^[A-Z_]+$/.test(code) ? code : "UNKNOWN_ERROR",
+            `step=${step}`, linkedAs ? `account=${linkedAs}` : "account=not-linked");
         return { data: null, reason: isLinkRefusal(error) ? "link_refused" as const : undefined };
     });
     inFlight.set(key, request);

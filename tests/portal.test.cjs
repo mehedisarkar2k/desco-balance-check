@@ -179,7 +179,11 @@ test('portal read failure logs only its symbolic error code once and preserves s
     const result = await desco.fetchBalance({ accountNo: '12345678' });
     assert.equal(result.data.balance, 50);
     const errors = warnings.filter(args => args[0] === 'DESCO portal read failed:');
-    assert.deepEqual(errors, [['DESCO portal read failed:', 'SERVICE_UNAVAILABLE']]);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0][1], 'SERVICE_UNAVAILABLE');
+    assert.equal(errors[0][2], 'step=balance');
+    assert.match(errors[0][3], /^account=/);
+    assert.doesNotMatch(errors[0].join(' '), /\d{6,}/);
     assert.doesNotMatch(JSON.stringify(errors), /12345678|privateNumber|503/);
 });
 
